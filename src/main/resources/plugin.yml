@@ -1,0 +1,15 @@
+name: SunnyFarm
+version: '1.0'
+main: farm.SunnyFarm
+api-version: '1.21'
+commands:
+  upgrade: { aliases: [강화] }
+  gacha: { aliases: [뽑기] }
+  title: { aliases: [칭호] }
+  send: { aliases: [송금] }
+  shop: { aliases: [상점] }
+  money: { aliases: [돈] }
+  rank: { aliases: [랭킹] }
+  event: { aliases: [이벤트], permission: sunnyfarm.event }
+permissions:
+  sunnyfarm.event: { default: op }
