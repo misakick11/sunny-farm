@@ -921,10 +921,10 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
     void roll(Player p, Work w, List<Magic> fit, int step) { // 이름이 돌아가다가 점점 느려짐
         if (w.finish == null) return;
-        if (step >= 18) { w.finish.run(); return; }
+        if (step >= 14) { w.finish.run(); return; }
         w.inv.setItem(BUTTON, button(Material.AMETHYST_SHARD, "§d" + fit.get(step % fit.size()).name, "두근두근..."));
         p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1f, 0.6f + step * 0.07f);
-        getServer().getScheduler().runTaskLater(this, () -> roll(p, w, fit, step + 1), 2 + step * step / 40);
+        getServer().getScheduler().runTaskLater(this, () -> roll(p, w, fit, step + 1), 1 + step * step / 60);
     }
 
     // ───────── 상인 보호 · 왼쪽 클릭으로도 열기 ─────────
@@ -1019,7 +1019,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         menu.inv = Bukkit.createInventory(menu, 27, Component.text("✦ 두근두근 뽑기 ✦"));
         List<Prize> reel = new ArrayList<>();
         for (int i = 0; i < 40; i++) reel.add(draw(list));
-        reel.set(34, win); // 마지막에 가운데(13번 칸)에 오는 자리
+        reel.set(26, win); // 마지막에 가운데(13번 칸)에 오는 자리
         pending.put(uid, () -> {
             win.give.accept(p);
             stat(p, "gacha", 1);
@@ -1038,11 +1038,11 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             menu.inv.setItem(18 + i, new ItemStack(PANE[x.tier]));
         }
         p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, 1f, 0.8f + step * 0.03f);
-        if (step < 30) { // 점점 느려짐
-            getServer().getScheduler().runTaskLater(this, () -> spin(p, menu, reel, win, step + 1), 1 + step * step / 100);
+        if (step < 22) { // 점점 느려짐
+            getServer().getScheduler().runTaskLater(this, () -> spin(p, menu, reel, win, step + 1), 1 + step * step / 160);
             return;
         }
-        getServer().getScheduler().runTaskLater(this, () -> finish(p, win), 20L);
+        getServer().getScheduler().runTaskLater(this, () -> finish(p, win), 8L);
     }
     void finish(Player p, Prize win) {
         Runnable give = pending.remove(p.getUniqueId());
@@ -1274,16 +1274,34 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         p.sendActionBar(Component.text("§c보호 구역이에요"));
         return true;
     }
+    boolean overlap(String a, String b) {
+        String[] v = a.split(","), w = b.split(",");
+        int reach = Integer.parseInt(v[3]) + Integer.parseInt(w[3]);
+        return v[0].equals(w[0]) && Math.abs(Integer.parseInt(v[1]) - Integer.parseInt(w[1])) <= reach
+            && Math.abs(Integer.parseInt(v[2]) - Integer.parseInt(w[2])) <= reach;
+    }
     void protect(Player p, String[] args) { // /보호 [반지름]  ·  /보호 해제
         List<String> areas = new ArrayList<>(getConfig().getStringList("protect"));
         Block b = p.getLocation().getBlock();
         if (args.length > 0 && (args[0].equals("off") || args[0].equals("해제"))) {
-            areas.removeIf(a -> {
-                String[] v = a.split(",");
-                return b.getWorld().getName().equals(v[0]) && Math.abs(b.getX() - Integer.parseInt(v[1])) <= Integer.parseInt(v[3])
-                    && Math.abs(b.getZ() - Integer.parseInt(v[2])) <= Integer.parseInt(v[3]);
-            });
-            p.sendMessage("§e지금 서 있는 곳의 보호를 풀었어요.");
+            int before = areas.size();
+            if (args.length > 1 && (args[1].equals("all") || args[1].equals("전체"))) areas.clear();
+            else { // 서 있는 곳의 구역 + 거기에 겹쳐 이어진 구역 모두
+                List<String> found = new ArrayList<>(areas.stream().filter(a -> {
+                    String[] v = a.split(",");
+                    return b.getWorld().getName().equals(v[0]) && Math.abs(b.getX() - Integer.parseInt(v[1])) <= Integer.parseInt(v[3])
+                        && Math.abs(b.getZ() - Integer.parseInt(v[2])) <= Integer.parseInt(v[3]);
+                }).toList());
+                areas.removeAll(found);
+                for (int n = 0; n < found.size(); n++) {
+                    String from = found.get(n);
+                    var next = areas.stream().filter(a -> overlap(from, a)).toList();
+                    found.addAll(next);
+                    areas.removeAll(next);
+                }
+            }
+            p.sendMessage(before == areas.size() ? "§c여기는 보호 구역이 아니에요. 전부 풀려면 /protect off all"
+                : "§e보호 구역 " + (before - areas.size()) + "개를 풀었어요. 남은 구역 " + areas.size() + "개");
         } else {
             int r = args.length > 0 && args[0].matches("\\d{1,3}") ? Integer.parseInt(args[0]) : 15;
             areas.add(b.getWorld().getName() + "," + b.getX() + "," + b.getZ() + "," + r);
