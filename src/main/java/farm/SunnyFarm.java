@@ -754,6 +754,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         money(p, money(p) - price);
         return true;
     }
+    static final int[] UP_CHANCE = {90, 80, 70, 55, 45, 35, 25, 18, 12, 7}; // +1 ~ +10 성공 확률(%)
     boolean upgradable(ItemStack it) {
         return it != null && it.getType().name().matches(".*_(SWORD|AXE|PICKAXE|SHOVEL|HELMET|CHESTPLATE|LEGGINGS|BOOTS)");
     }
@@ -761,7 +762,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         int level = up(it);
         if (level >= 10) { p.sendMessage("§e이미 최고 단계예요."); return; }
         if (!pay(p, 1500 * (level + 1))) return;
-        if (Math.random() < 0.95 - 0.08 * level) {
+        if (Math.random() * 100 < UP_CHANCE[level]) {
             ItemMeta meta = it.getItemMeta();
             meta.getPersistentDataContainer().set(key("up"), PersistentDataType.INTEGER, level + 1);
             it.setItemMeta(meta);
@@ -813,7 +814,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             w.inv.setItem(BUTTON, it == null ? button(Material.ANVIL, "§7장비를 올려주세요", "아래 가방에서 장비를 클릭하세요")
                 : up(it) >= 10 ? button(Material.ANVIL, "§6최고 단계예요")
                 : button(Material.ANVIL, "§a§l강화하기 +" + up(it) + " → +" + (up(it) + 1), "비용 " + 1500 * (up(it) + 1) + "원",
-                    "성공 확률 " + Math.round((0.95 - 0.08 * up(it)) * 100) + "%", "실패해도 장비는 안 깨져요"));
+                    "성공 확률 " + UP_CHANCE[up(it)] + "%", "실패해도 장비는 안 깨져요"));
             return;
         }
         if (it == null) {
