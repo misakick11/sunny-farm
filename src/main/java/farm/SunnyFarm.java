@@ -24,6 +24,10 @@ import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.scoreboard.Criteria;
+import org.bukkit.scoreboard.DisplaySlot;
+import org.bukkit.scoreboard.Objective;
+import org.bukkit.scoreboard.Scoreboard;
 
 public class SunnyFarm extends JavaPlugin implements Listener {
 
@@ -37,19 +41,38 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Crop("grape", "포도", 120, 320, 720),
         new Crop("pineapple", "파인애플", 200, 560, 1080));
 
-    // id, 이름, 대상 도구(이름 끝), 가격
-    record Magic(String id, String name, String target, int price) {}
+    // id, 이름, 대상(이름 끝, 쉼표 구분), 최대 레벨, 설명
+    record Magic(String id, String name, String target, int max, String how) {
+        boolean fits(Material m) { return Arrays.stream(target.split(",")).anyMatch(t -> m.name().endsWith(t)); }
+    }
     static final List<Magic> MAGICS = List.of(
-        new Magic("vampire", "흡혈", "_SWORD", 9000),
-        new Magic("thunder", "벼락", "_SWORD", 12000),
-        new Magic("vein", "광맥 채굴", "_PICKAXE", 10500),
-        new Magic("timber", "벌목", "_AXE", 7500),
-        new Magic("swift", "신속", "_BOOTS", 9000),
-        new Magic("vital", "생명력", "_CHESTPLATE", 12000),
-        new Magic("bounty", "풍작", "_HOE", 6000),
-        new Magic("giant", "대어", "FISHING_ROD", 9000),
-        new Magic("lucky", "월척 행운", "FISHING_ROD", 12000),
-        new Magic("double", "쌍끌이", "FISHING_ROD", 10500));
+        new Magic("vampire", "흡혈", "_SWORD", 3, "준 피해의 8/16/24% 회복"),
+        new Magic("thunder", "벼락", "_SWORD", 3, "10/20/30% 확률로 벼락"),
+        new Magic("poison", "맹독", "_SWORD", 3, "적을 중독시킴"),
+        new Magic("flame", "화염", "_SWORD", 3, "적을 불태움"),
+        new Magic("execute", "처형", "_SWORD,_AXE", 3, "체력 30% 아래 적에게 추가 피해"),
+        new Magic("crit", "치명타", "_SWORD,_AXE", 3, "10/20/30% 확률로 1.5배"),
+        new Magic("timber", "벌목", "_AXE", 3, "한 번에 16/48/96개"),
+        new Magic("vein", "광맥 채굴", "_PICKAXE", 3, "한 번에 16/32/64개"),
+        new Magic("haste", "가속", "_PICKAXE", 3, "채굴 속도 증가"),
+        new Magic("smelt", "자동 제련", "_PICKAXE", 3, "40/70/100% 확률로 구워서 나옴"),
+        new Magic("miner", "광부의 행운", "_PICKAXE", 3, "광석 추가 획득"),
+        new Magic("bounty", "풍작", "_HOE", 3, "30/60/100% 확률로 작물 +1"),
+        new Magic("replant", "자동 재심기", "_HOE", 3, "25/50/75% 확률로 다시 심어짐"),
+        new Magic("midas", "황금 손길", "_HOE", 3, "황금 작물 확률 증가"),
+        new Magic("giant", "대어", "FISHING_ROD", 3, "큰 물고기 확률 증가"),
+        new Magic("lucky", "월척 행운", "FISHING_ROD", 3, "희귀 물고기 확률 증가"),
+        new Magic("double", "쌍끌이", "FISHING_ROD", 3, "15/25/40% 확률로 두 마리"),
+        new Magic("treasure", "보물 사냥", "FISHING_ROD", 3, "보물 상자 확률 증가"),
+        new Magic("night", "야간 투시", "_HELMET", 1, "밤에도 잘 보임"),
+        new Magic("breath", "수중 호흡", "_HELMET", 1, "물속에서 숨쉬기"),
+        new Magic("vital", "생명력", "_CHESTPLATE", 3, "하트 +2/4/6"),
+        new Magic("thorns", "반격", "_CHESTPLATE", 3, "15/30/45% 확률로 반격"),
+        new Magic("guard", "수호", "_LEGGINGS", 3, "받는 피해 감소"),
+        new Magic("fireproof", "화염 저항", "_LEGGINGS", 1, "불에 안 탐"),
+        new Magic("swift", "신속", "_BOOTS", 3, "이동 속도 증가"),
+        new Magic("jump", "도약", "_BOOTS", 3, "점프력 증가"),
+        new Magic("feather", "깃털 착지", "_BOOTS", 3, "낙하 피해 30/60/90% 감소"));
 
     // id, 이름, 최소cm, 최대cm, 기본가, 출현 가중치, 희귀 여부
     record Fish(String id, String name, int min, int max, int price, int weight, boolean rare) {}
@@ -80,6 +103,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         getServer().getPluginManager().registerEvents(this, this);
         Bukkit.removeRecipe(NamespacedKey.minecraft("jukebox"));
         getServer().getScheduler().runTaskTimer(this, this::tick, 100L, 100L);
+        getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(this::refresh), 10L, 10L);
         getServer().getScheduler().runTaskTimer(this, () -> { // 20분마다 이벤트
             if (getServer().getOnlinePlayers().isEmpty()) return;
             if (Math.random() < 0.5) meteor(); else boss();
@@ -113,10 +137,36 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
     LocalDate today() { return LocalDate.now(ZoneId.of("Asia/Seoul")); }
     Crop special() { return CROPS.get((int) (today().toEpochDay() % CROPS.size())); }
-    ItemStack can() { return make(Material.FLINT, "물뿌리개 (3x3)", "watering_can", "can", "1"); }
-    ItemStack book(Magic m) { return make(Material.ENCHANTED_BOOK, "특수 인챈트: " + m.name, null, "book", m.id); }
+    static final int CAN_MAX = 10;
+    ItemStack can() {
+        ItemStack it = make(Material.FLINT, "§b물뿌리개 (3x3)", "watering_can", "can", "1");
+        setWater(it, CAN_MAX);
+        return it;
+    }
+    void setWater(ItemStack it, int water) { // 내구도 막대를 물 게이지로 사용
+        ItemMeta meta = it.getItemMeta();
+        meta.setMaxStackSize(1);
+        meta.getPersistentDataContainer().set(key("fill"), PersistentDataType.INTEGER, water);
+        if (meta instanceof org.bukkit.inventory.meta.Damageable d) {
+            d.setMaxDamage(CAN_MAX + 1);
+            d.setDamage(CAN_MAX - water);
+        }
+        meta.lore(List.of(Component.text("§b물 " + "■".repeat(water) + "§8" + "■".repeat(CAN_MAX - water) + " §7" + water + "/" + CAN_MAX),
+            Component.text("§7물을 보고 우클릭하면 채워져요")));
+        it.setItemMeta(meta);
+    }
+    int water(ItemStack it) { return it.getItemMeta().getPersistentDataContainer().getOrDefault(key("fill"), PersistentDataType.INTEGER, 0); }
+    ItemStack stone() { return make(Material.PAPER, "§d마법석", "magic_stone", "stone", "1"); }
+    int lv(ItemStack it, String id) {
+        String v = tag(it, "magic");
+        if (v == null || !v.startsWith(id + ":")) return 0;
+        return Integer.parseInt(v.substring(id.length() + 1));
+    }
+    int up(ItemStack it) {
+        if (it == null || !it.hasItemMeta()) return 0;
+        return it.getItemMeta().getPersistentDataContainer().getOrDefault(key("up"), PersistentDataType.INTEGER, 0);
+    }
     Crop crop(String id) { return CROPS.stream().filter(c -> c.id.equals(id)).findFirst().orElse(null); }
-    boolean has(ItemStack it, String magic) { return tag(it, "magic_" + magic) != null; }
 
     // ───────── 크리퍼: 블록도 몸도 안 다침 ─────────
     @EventHandler public void creeperBlocks(EntityExplodeEvent e) {
@@ -235,40 +285,30 @@ public class SunnyFarm extends JavaPlugin implements Listener {
                 }
                 num(d, "time", t);
             }
-        for (Player p : getServer().getOnlinePlayers()) {
-            PlayerInventory inv = p.getInventory();
-            if (has(inv.getBoots(), "swift")) p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 140, 0, true, false));
-            if (has(inv.getChestplate(), "vital")) p.addPotionEffect(new PotionEffect(PotionEffectType.HEALTH_BOOST, 140, 1, true, false));
-        }
     }
 
     @EventHandler public void interact(PlayerInteractEvent e) {
-        if (e.getHand() != EquipmentSlot.HAND || e.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        if (e.getHand() != EquipmentSlot.HAND) return;
+        if (e.getAction() != Action.RIGHT_CLICK_BLOCK && e.getAction() != Action.RIGHT_CLICK_AIR) return;
         Block b = e.getClickedBlock();
         Player p = e.getPlayer();
-        if (graves.contains(id(b))) { e.setCancelled(true); openGrave(p, b); return; }
-        if (b.getType() != Material.JUKEBOX) return;
         ItemStack hand = p.getInventory().getItemInMainHand();
-        ItemDisplay d = cropAt(b);
+        if (b != null && graves.contains(id(b))) { e.setCancelled(true); openGrave(p, b); return; }
+        if (b != null && b.getType() == Material.LODESTONE) { e.setCancelled(true); altar(p, b); return; }
         if (tag(hand, "can") != null) {
             e.setCancelled(true);
-            for (int x = -1; x <= 1; x++)
-                for (int z = -1; z <= 1; z++) {
-                    Block s = b.getRelative(x, 0, z);
-                    if (s.getType() != Material.JUKEBOX) continue;
-                    water(s);
-                    s.getWorld().spawnParticle(Particle.SPLASH, s.getLocation().add(0.5, 1.1, 0.5), 15, 0.3, 0.05, 0.3);
-                }
-            p.playSound(p.getLocation(), Sound.ITEM_BUCKET_EMPTY, 0.6f, 1.6f);
+            useCan(p, hand, b);
             return;
         }
+        if (b == null || b.getType() != Material.JUKEBOX) return;
+        ItemDisplay d = cropAt(b);
         Crop seedCrop = crop(tag(hand, "seed"));
         if (seedCrop != null) {
             e.setCancelled(true);
             if (d != null || !b.getRelative(BlockFace.UP).getType().isAir()) return;
-            ItemDisplay n = b.getWorld().spawn(b.getLocation().add(0.5, 1.5, 0.5), ItemDisplay.class);
-            n.getPersistentDataContainer().set(key("type"), PersistentDataType.STRING, seedCrop.id);
-            look(n);
+            plant(b, seedCrop);
+            p.swingMainHand();
+            p.playSound(p.getLocation(), Sound.ITEM_CROP_PLANT, 1f, 1f);
             hand.setAmount(hand.getAmount() - 1);
             return;
         }
@@ -278,57 +318,233 @@ public class SunnyFarm extends JavaPlugin implements Listener {
                 p.sendActionBar(Component.text(wetAt(b) == null ? "자라는 중 (물을 주면 2배 빨라요)" : "쑥쑥 자라는 중"));
                 return;
             }
-            Crop c = crop(type(d));
-            int amount = 1 + (has(hand, "bounty") && Math.random() < 0.5 ? 1 : 0);
-            double chance = 0.03 + 0.17 * num(d, "wetCount") / Math.max(1, num(d, "total"));
-            for (int i = 0; i < amount; i++) {
-                boolean gold = Math.random() < chance;
-                b.getWorld().dropItemNaturally(d.getLocation(), fruit(c, gold));
-                if (gold) stat(p, "gold", 1);
-                if (gold) Bukkit.broadcast(Component.text("§6✦ " + p.getName() + "님이 황금 " + c.name + "을(를) 수확했어요!"));
-            }
-            d.remove();
-            stat(p, "harvest", 1);
-            if (Math.random() < 0.02) mole(b.getLocation().add(0.5, 1, 0.5));
+            harvest(p, hand, b, d);
         }
+    }
+    void plant(Block soil, Crop c) {
+        ItemDisplay n = soil.getWorld().spawn(soil.getLocation().add(0.5, 1.5, 0.5), ItemDisplay.class);
+        n.getPersistentDataContainer().set(key("type"), PersistentDataType.STRING, c.id);
+        look(n);
+    }
+    void useCan(Player p, ItemStack hand, Block b) {
+        if (b != null && b.getType() == Material.JUKEBOX) {
+            int left = water(hand);
+            if (left <= 0) { p.sendActionBar(Component.text("§c물이 없어요. 물을 보고 우클릭해서 채워주세요")); return; }
+            for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++) {
+                    Block s = b.getRelative(x, 0, z);
+                    if (s.getType() != Material.JUKEBOX) continue;
+                    water(s);
+                    s.getWorld().spawnParticle(Particle.SPLASH, s.getLocation().add(0.5, 1.6, 0.5), 25, 0.3, 0.2, 0.3);
+                }
+            setWater(hand, left - 1);
+            p.swingMainHand();
+            p.playSound(p.getLocation(), Sound.ITEM_BUCKET_EMPTY, 0.6f, 1.6f);
+            return;
+        }
+        var hit = p.rayTraceBlocks(5, FluidCollisionMode.SOURCE_ONLY);
+        if (hit != null && hit.getHitBlock() != null && hit.getHitBlock().getType() == Material.WATER) {
+            setWater(hand, CAN_MAX);
+            p.swingMainHand();
+            p.playSound(p.getLocation(), Sound.ITEM_BUCKET_FILL, 1f, 1.3f);
+            p.sendActionBar(Component.text("§b물을 가득 채웠어요"));
+        }
+    }
+    void harvest(Player p, ItemStack hand, Block soil, ItemDisplay d) {
+        Crop c = crop(type(d));
+        int bounty = lv(hand, "bounty");
+        int amount = 1 + (bounty > 0 && Math.random() < new double[]{0.3, 0.6, 1}[bounty - 1] ? 1 : 0);
+        double chance = 0.03 + 0.17 * num(d, "wetCount") / Math.max(1, num(d, "total")) + 0.05 * lv(hand, "midas");
+        Location at = d.getLocation();
+        for (int i = 0; i < amount; i++) {
+            boolean gold = Math.random() < chance;
+            Item drop = soil.getWorld().dropItem(at, fruit(c, gold));
+            drop.setVelocity(new org.bukkit.util.Vector((Math.random() - 0.5) * 0.15, 0.3, (Math.random() - 0.5) * 0.15));
+            if (gold) {
+                stat(p, "gold", 1);
+                say("§6✦ " + p.getName() + "님이 황금 " + c.name + "을(를) 수확했어요!");
+            }
+        }
+        // 수확 모션: 팔 휘두르기 + 작물이 쏙 뽑히며 사라짐
+        p.swingMainHand();
+        soil.getWorld().playSound(at, Sound.BLOCK_CROP_BREAK, 1f, 1f);
+        soil.getWorld().playSound(at, Sound.ENTITY_ITEM_PICKUP, 0.7f, 0.7f);
+        soil.getWorld().spawnParticle(Particle.BLOCK, at, 25, 0.25, 0.25, 0.25, Material.OAK_LEAVES.createBlockData());
+        soil.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, at, 8, 0.3, 0.3, 0.3);
+        d.getPersistentDataContainer().remove(key("type"));
+        d.setPersistent(false);
+        d.setInterpolationDelay(0);
+        d.setInterpolationDuration(5);
+        var t = d.getTransformation();
+        t.getTranslation().set(0f, 0.7f, 0f);
+        t.getScale().set(0.2f, 1.4f, 0.2f);
+        d.setTransformation(t);
+        getServer().getScheduler().runTaskLater(this, d::remove, 6L);
+        int replant = lv(hand, "replant");
+        if (replant > 0 && Math.random() < 0.25 * replant) plant(soil, c);
+        stat(p, "harvest", 1);
+        if (Math.random() < 0.02) mole(soil.getLocation().add(0.5, 1, 0.5));
     }
     @EventHandler(ignoreCancelled = true) public void placeOnCrop(BlockPlaceEvent e) {
         Block below = e.getBlock().getRelative(BlockFace.DOWN);
         if (below.getType() == Material.JUKEBOX && cropAt(below) != null) e.setCancelled(true);
     }
 
-    // ───────── 특수 인챈트 ─────────
-    @EventHandler(ignoreCancelled = true) public void applyBook(InventoryClickEvent e) {
-        if (!(e.getWhoClicked() instanceof Player p) || e.getView().getTopInventory().getHolder() instanceof Shop
-                || e.getView().getTopInventory().getHolder() instanceof Menu) return;
-        String magic = tag(e.getCursor(), "book");
-        ItemStack target = e.getCurrentItem();
-        if (magic == null || target == null) return;
-        for (Magic m : MAGICS) {
-            if (!m.id.equals(magic) || !target.getType().name().endsWith(m.target) || has(target, m.id)) continue;
-            ItemMeta meta = target.getItemMeta();
-            meta.getPersistentDataContainer().set(key("magic_" + m.id), PersistentDataType.STRING, "1");
-            List<Component> lore = meta.hasLore() ? new ArrayList<>(meta.lore()) : new ArrayList<>();
-            lore.add(Component.text("§d✦ " + m.name));
-            meta.lore(lore);
-            meta.setEnchantmentGlintOverride(true);
-            target.setItemMeta(meta);
-            e.setCancelled(true);
-            p.setItemOnCursor(null);
-            p.playSound(p.getLocation(), Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1f, 1f);
-        }
-    }
+    // ───────── 특수 인챈트 · 강화 효과 ─────────
     @EventHandler(ignoreCancelled = true) public void hit(EntityDamageByEntityEvent e) {
         if (!(e.getDamager() instanceof Player p) || !(e.getEntity() instanceof LivingEntity target)) return;
         if (e.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK) return;
         ItemStack hand = p.getInventory().getItemInMainHand();
-        if (has(hand, "vampire"))
-            p.setHealth(Math.min(p.getHealth() + e.getFinalDamage() * 0.15, p.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue()));
-        if (has(hand, "thunder") && Math.random() < 0.15) {
-            target.getWorld().strikeLightningEffect(target.getLocation());
-            e.setDamage(e.getDamage() + 5);
+        String n = hand.getType().name();
+        double damage = e.getDamage();
+        if (n.endsWith("_SWORD") || n.endsWith("_AXE")) damage += up(hand);
+        var max = target.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        if (lv(hand, "execute") > 0 && max != null && target.getHealth() < max.getValue() * 0.3)
+            damage *= 1 + 0.25 * lv(hand, "execute");
+        if (Math.random() < 0.1 * lv(hand, "crit")) {
+            damage *= 1.5;
+            target.getWorld().spawnParticle(Particle.CRIT, target.getLocation().add(0, 1, 0), 25, 0.3, 0.5, 0.3);
         }
+        if (Math.random() < 0.1 * lv(hand, "thunder")) {
+            target.getWorld().strikeLightningEffect(target.getLocation());
+            damage += 5;
+        }
+        e.setDamage(damage);
+        if (lv(hand, "poison") > 0) target.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 40 * lv(hand, "poison") + 20, 0));
+        if (lv(hand, "flame") > 0) target.setFireTicks(60 * lv(hand, "flame"));
+        if (lv(hand, "vampire") > 0)
+            p.setHealth(Math.min(p.getHealth() + e.getFinalDamage() * 0.08 * lv(hand, "vampire"),
+                p.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue()));
     }
+    @EventHandler(ignoreCancelled = true) public void armor(EntityDamageEvent e) {
+        if (!(e.getEntity() instanceof Player p)) return;
+        PlayerInventory inv = p.getInventory();
+        int guard = lv(inv.getLeggings(), "guard"), feather = lv(inv.getBoots(), "feather"), thorns = lv(inv.getChestplate(), "thorns");
+        if (guard > 0) e.setDamage(e.getDamage() * (1 - 0.05 * guard));
+        if (feather > 0 && e.getCause() == EntityDamageEvent.DamageCause.FALL) e.setDamage(e.getDamage() * (1 - 0.3 * feather));
+        if (thorns > 0 && e instanceof EntityDamageByEntityEvent by && by.getDamager() instanceof Monster m && Math.random() < 0.15 * thorns)
+            m.damage(4);
+    }
+    void attr(Player p, org.bukkit.attribute.Attribute a, String name, double amount, org.bukkit.attribute.AttributeModifier.Operation op) {
+        var inst = p.getAttribute(a);
+        if (inst == null) return;
+        NamespacedKey k = key(name);
+        for (var m : new ArrayList<>(inst.getModifiers()))
+            if (m.getKey().equals(k)) {
+                if (m.getAmount() == amount) return;
+                inst.removeModifier(m);
+            }
+        if (amount != 0) inst.addModifier(new org.bukkit.attribute.AttributeModifier(k, amount, op, EquipmentSlotGroup.ANY));
+    }
+    void effect(Player p, PotionEffectType type, int level, int ticks) {
+        if (level > 0) p.addPotionEffect(new PotionEffect(type, ticks, level - 1, true, false));
+    }
+    final Map<UUID, Objective> boards = new HashMap<>();
+    void refresh(Player p) { // 0.5초마다: 강화 능력치, 착용 인챈트, 소지금 표시
+        PlayerInventory inv = p.getInventory();
+        ItemStack hand = inv.getItemInMainHand();
+        double hp = up(inv.getHelmet()) + up(inv.getChestplate()) + up(inv.getLeggings()) + up(inv.getBoots())
+            + 4 * lv(inv.getChestplate(), "vital");
+        attr(p, org.bukkit.attribute.Attribute.MAX_HEALTH, "hp", hp, org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER);
+        String n = hand.getType().name();
+        double dig = (n.endsWith("_PICKAXE") || n.endsWith("_SHOVEL") ? 0.15 * up(hand) : 0) + 0.25 * lv(hand, "haste");
+        attr(p, org.bukkit.attribute.Attribute.BLOCK_BREAK_SPEED, "dig", dig, org.bukkit.attribute.AttributeModifier.Operation.ADD_SCALAR);
+        effect(p, PotionEffectType.SPEED, lv(inv.getBoots(), "swift"), 40);
+        effect(p, PotionEffectType.JUMP_BOOST, lv(inv.getBoots(), "jump"), 40);
+        effect(p, PotionEffectType.NIGHT_VISION, lv(inv.getHelmet(), "night"), 260);
+        effect(p, PotionEffectType.WATER_BREATHING, lv(inv.getHelmet(), "breath"), 40);
+        effect(p, PotionEffectType.FIRE_RESISTANCE, lv(inv.getLeggings(), "fireproof"), 40);
+        Objective o = boards.get(p.getUniqueId());
+        if (o == null) {
+            Scoreboard board = Bukkit.getScoreboardManager().getNewScoreboard();
+            o = board.registerNewObjective("farm", Criteria.DUMMY, Component.text("§a§l써니팜"));
+            o.setDisplaySlot(DisplaySlot.SIDEBAR);
+            boards.put(p.getUniqueId(), o);
+            p.setScoreboard(board);
+        }
+        o.getScore("§6소지금(원)").setScore(money(p));
+    }
+
+    // ── 강화 표시: 이름 옆 +N, 설명에 능력치와 특수 인챈트 ──
+    static final String[] ROMAN = {"", "I", "II", "III"};
+    void redraw(ItemStack it) {
+        int level = up(it);
+        ItemMeta meta = it.getItemMeta();
+        List<Component> lore = new ArrayList<>();
+        String n = it.getType().name();
+        if (level > 0) {
+            String color = level >= 10 ? "§6§l" : level >= 7 ? "§d" : level >= 4 ? "§b" : "§a";
+            meta.displayName(Component.translatable(it.getType().translationKey()).append(Component.text(" " + color + "+" + level)));
+            lore.add(Component.text(n.endsWith("_SWORD") || n.endsWith("_AXE") ? "§c공격 피해 +" + level
+                : n.endsWith("_PICKAXE") || n.endsWith("_SHOVEL") ? "§e채굴 속도 +" + level * 15 + "%"
+                : "§a최대 체력 +" + level));
+        }
+        for (Magic m : MAGICS)
+            if (lv(meta, m.id) > 0) {
+                lore.add(Component.text("§d✦ " + m.name + " " + ROMAN[lv(meta, m.id)]));
+                lore.add(Component.text("§8  " + m.how));
+            }
+        meta.lore(lore);
+        meta.setEnchantmentGlintOverride(tag(it, "magic") != null || level >= 7 ? Boolean.TRUE : null);
+        it.setItemMeta(meta);
+    }
+    int lv(ItemMeta meta, String id) {
+        String v = meta.getPersistentDataContainer().get(key("magic"), PersistentDataType.STRING);
+        return v != null && v.startsWith(id + ":") ? Integer.parseInt(v.substring(id.length() + 1)) : 0;
+    }
+
+    // ── 마법 제단: 장비를 올리면 랜덤 인챈트 ──
+    void altar(Player p, Block b) {
+        ItemStack hand = p.getInventory().getItemInMainHand();
+        List<Magic> fit = MAGICS.stream().filter(m -> m.fits(hand.getType())).toList();
+        if (fit.isEmpty()) { p.sendMessage("§d[마법 제단] §f장비를 손에 들고 우클릭하세요. 마법석 1개가 필요해요."); return; }
+        if (pending.containsKey(p.getUniqueId())) return;
+        ItemStack found = null;
+        for (ItemStack it : p.getInventory().getStorageContents())
+            if (tag(it, "stone") != null) { found = it; break; }
+        if (found == null) { p.sendMessage("§c마법석이 없어요. 상점에서 살 수 있어요."); return; }
+        found.setAmount(found.getAmount() - 1);
+        ItemStack gear = hand.clone();
+        p.getInventory().setItemInMainHand(null);
+        Magic m = fit.get((int) (Math.random() * fit.size()));
+        double r = Math.random();
+        int level = Math.min(m.max, r < 0.65 ? 1 : r < 0.92 ? 2 : 3);
+        Location at = b.getLocation().add(0.5, 1.6, 0.5);
+        ItemDisplay show = b.getWorld().spawn(at, ItemDisplay.class, d -> {
+            d.setItemStack(gear);
+            d.setPersistent(false);
+            d.setBillboard(Display.Billboard.VERTICAL);
+        });
+        pending.put(p.getUniqueId(), () -> {
+            show.remove();
+            ItemMeta meta = gear.getItemMeta();
+            meta.getPersistentDataContainer().set(key("magic"), PersistentDataType.STRING, m.id + ":" + level);
+            gear.setItemMeta(meta);
+            redraw(gear);
+            giveItem(p, gear);
+        });
+        for (int i = 0; i < 12; i++) {
+            int step = i;
+            getServer().getScheduler().runTaskLater(this, () -> {
+                if (!show.isValid()) return;
+                at.getWorld().spawnParticle(Particle.ENCHANT, at, 40, 0.3, 0.3, 0.3, 1);
+                at.getWorld().playSound(at, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1f, 0.6f + step * 0.1f);
+            }, i * 5L);
+        }
+        getServer().getScheduler().runTaskLater(this, () -> {
+            Runnable give = pending.remove(p.getUniqueId());
+            if (give == null) return;
+            give.run();
+            p.showTitle(net.kyori.adventure.title.Title.title(
+                Component.text("§d" + m.name + " " + ROMAN[level]), Component.text("§7" + m.how)));
+            p.playSound(p.getLocation(), level == 3 ? Sound.UI_TOAST_CHALLENGE_COMPLETE : Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1f, 1f);
+            if (level == 3) {
+                firework(at, 2);
+                say("§d✦ " + p.getName() + "님이 " + m.name + " III 인챈트를 뽑았어요!");
+            }
+        }, 60L);
+    }
+
     @EventHandler(ignoreCancelled = true, priority = EventPriority.HIGH) public void breakBlock(BlockBreakEvent e) {
         Block b = e.getBlock();
         Player p = e.getPlayer();
@@ -337,21 +553,35 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             ItemDisplay d = cropAt(b);
             if (d != null) { b.getWorld().dropItemNaturally(d.getLocation(), seed(crop(type(d)))); d.remove(); }
         }
-        if (busy.contains(p.getUniqueId())) return;
         ItemStack hand = p.getInventory().getItemInMainHand();
         Material m = b.getType();
-        boolean vein = has(hand, "vein") && (m.name().endsWith("_ORE") || m == Material.ANCIENT_DEBRIS);
-        boolean timber = has(hand, "timber") && Tag.LOGS.isTagged(m);
-        if (!vein && !timber) return;
+        boolean ore = m.name().endsWith("_ORE") || m == Material.ANCIENT_DEBRIS;
+        if (ore && p.getGameMode() == GameMode.SURVIVAL) {
+            if (Math.random() < 0.15 * lv(hand, "miner"))
+                b.getDrops(hand, p).forEach(x -> b.getWorld().dropItemNaturally(b.getLocation(), x));
+        }
+        int smelt = lv(hand, "smelt");
+        if (smelt > 0 && p.getGameMode() == GameMode.SURVIVAL && Math.random() < new double[]{0.4, 0.7, 1}[smelt - 1]) {
+            Material out = m.name().endsWith("IRON_ORE") ? Material.IRON_INGOT : m.name().endsWith("GOLD_ORE") ? Material.GOLD_INGOT
+                : m.name().endsWith("COPPER_ORE") ? Material.COPPER_INGOT : m == Material.ANCIENT_DEBRIS ? Material.NETHERITE_SCRAP : null;
+            if (out != null) {
+                e.setDropItems(false);
+                b.getWorld().dropItemNaturally(b.getLocation(), new ItemStack(out));
+            }
+        }
+        if (busy.contains(p.getUniqueId())) return;
+        int vein = ore ? lv(hand, "vein") : 0, timber = Tag.LOGS.isTagged(m) ? lv(hand, "timber") : 0;
+        if (vein == 0 && timber == 0) return;
+        int limit = vein > 0 ? new int[]{16, 32, 64}[vein - 1] : new int[]{16, 48, 96}[timber - 1];
         Deque<Block> queue = new ArrayDeque<>(List.of(b));
         Set<Block> found = new LinkedHashSet<>();
-        while (!queue.isEmpty() && found.size() < 48) {
+        while (!queue.isEmpty() && found.size() < limit) {
             Block cur = queue.poll();
             for (int x = -1; x <= 1; x++)
                 for (int y = -1; y <= 1; y++)
                     for (int z = -1; z <= 1; z++) {
                         Block n = cur.getRelative(x, y, z);
-                        if (n.getType() == m && !n.equals(b) && found.size() < 48 && found.add(n)) queue.add(n);
+                        if (n.getType() == m && !n.equals(b) && found.size() < limit && found.add(n)) queue.add(n);
                     }
         }
         busy.add(p.getUniqueId());
@@ -360,7 +590,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
     @EventHandler public void noCraft(PrepareItemCraftEvent e) {
         for (ItemStack it : e.getInventory().getMatrix())
-            if (tag(it, "seed") != null || tag(it, "crop") != null || tag(it, "can") != null
+            if (tag(it, "seed") != null || tag(it, "crop") != null || tag(it, "can") != null || tag(it, "stone") != null
                 || tag(it, "fish") != null || tag(it, "use") != null) e.getInventory().setResult(null);
     }
 
@@ -425,11 +655,10 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         e.setCancelled(true);
         clearStar();
         Player p = e.getPlayer();
-        Magic m = MAGICS.get((int) (Math.random() * MAGICS.size()));
-        p.getInventory().addItem(book(m)).values().forEach(x -> p.getWorld().dropItem(p.getLocation(), x));
+        giveItem(p, many(stone(), 2));
         reward(p, 500);
         stat(p, "meteor", 1);
-        say("§b" + p.getName() + "님이 별똥별에서 [" + m.name + "] 책을 얻었어요!");
+        say("§b" + p.getName() + "님이 별똥별에서 마법석 2개를 얻었어요!");
     }
     @EventHandler(ignoreCancelled = true) public void bossHit(EntityDamageByEntityEvent e) {
         if (bossMob == null || !e.getEntity().equals(bossMob)) return;
@@ -470,15 +699,14 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         if (rod.getType() != Material.FISHING_ROD) rod = p.getInventory().getItemInOffHand();
         if (e.getCaught() instanceof Item caught) {
             caught.setItemStack(catchFish(p, rod));
-            if (has(rod, "double") && Math.random() < 0.25)
+            if (lv(rod, "double") > 0 && Math.random() < new double[]{0.15, 0.25, 0.4}[lv(rod, "double") - 1])
                 p.getInventory().addItem(catchFish(p, rod)).values().forEach(x -> p.getWorld().dropItem(p.getLocation(), x));
         }
-        if (Math.random() >= 0.1) return;
+        if (Math.random() >= 0.1 + 0.05 * lv(rod, "treasure")) return;
         double roll = Math.random();
         if (roll < 0.05) {
-            Magic m = MAGICS.get((int) (Math.random() * MAGICS.size()));
-            p.getInventory().addItem(book(m)).values().forEach(x -> p.getWorld().dropItem(p.getLocation(), x));
-            say("§d" + p.getName() + "님이 낚시로 [" + m.name + "] 책을 건졌어요!");
+            giveItem(p, stone());
+            say("§d" + p.getName() + "님이 낚시로 마법석을 건졌어요!");
         } else if (roll < 0.8) {
             p.sendMessage("§e보물 상자를 건졌다!");
             reward(p, 100 + (int) (Math.random() * 300));
@@ -490,15 +718,15 @@ public class SunnyFarm extends JavaPlugin implements Listener {
 
     // ───────── 물고기 · 경험치 구슬 · 귀환서 ─────────
     ItemStack catchFish(Player p, ItemStack rod) {
-        boolean lucky = has(rod, "lucky");
-        int total = FISHES.stream().mapToInt(x -> x.weight * (lucky && x.rare ? 3 : 1)).sum();
+        int lucky = 1 + lv(rod, "lucky");
+        int total = FISHES.stream().mapToInt(x -> x.weight * (x.rare ? lucky : 1)).sum();
         int roll = (int) (Math.random() * total);
         Fish fish = FISHES.get(0);
         for (Fish x : FISHES) {
-            roll -= x.weight * (lucky && x.rare ? 3 : 1);
+            roll -= x.weight * (x.rare ? lucky : 1);
             if (roll < 0) { fish = x; break; }
         }
-        double r = Math.pow(Math.random(), has(rod, "giant") ? 0.8 : 2); // 큰 놈일수록 드묾
+        double r = Math.pow(Math.random(), new double[]{2, 1.5, 1.1, 0.8}[lv(rod, "giant")]); // 큰 놈일수록 드묾
         int size = fish.min + (int) Math.round((fish.max - fish.min) * r);
         int price = (int) (fish.price * (0.5 + 1.5 * r));
         String grade = r > 0.9 ? "§6[월척] " : r > 0.6 ? "§b[대] " : "§f";
@@ -506,6 +734,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         ItemMeta meta = it.getItemMeta();
         meta.getPersistentDataContainer().set(key("price"), PersistentDataType.INTEGER, price);
         meta.lore(List.of(Component.text("§7판매가 " + price + "원")));
+        if (r > 0.9 || fish.id.equals("goldkoi"))
+            meta.getPersistentDataContainer().set(key("special"), PersistentDataType.STRING, "1");
         it.setItemMeta(meta);
         if (r > 0.9 || fish.id.equals("goldkoi"))
             say("§6🎣 " + p.getName() + "님이 " + fish.name + " " + size + "cm를 낚았어요!");
@@ -566,19 +796,22 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     void upgrade(Player p) { // 실패해도 장비는 안 깨짐, 돈만 사라짐
         ItemStack it = p.getInventory().getItemInMainHand();
         String n = it.getType().name();
-        Enchantment en = n.endsWith("_SWORD") || n.endsWith("_AXE") ? Enchantment.SHARPNESS
-            : n.endsWith("_PICKAXE") || n.endsWith("_SHOVEL") ? Enchantment.EFFICIENCY
-            : n.endsWith("_HELMET") || n.endsWith("_CHESTPLATE") || n.endsWith("_LEGGINGS") || n.endsWith("_BOOTS") ? Enchantment.PROTECTION
-            : null;
-        if (en == null) { p.sendMessage("§c검, 도끼, 곡괭이, 삽, 갑옷을 손에 들어주세요."); return; }
-        int level = it.getEnchantmentLevel(en);
+        if (!n.matches(".*_(SWORD|AXE|PICKAXE|SHOVEL|HELMET|CHESTPLATE|LEGGINGS|BOOTS)")) {
+            p.sendMessage("§c검, 도끼, 곡괭이, 삽, 갑옷을 손에 들어주세요.");
+            return;
+        }
+        int level = up(it);
         if (level >= 10) { p.sendMessage("§e이미 최고 단계예요."); return; }
         if (!pay(p, 1500 * (level + 1))) return;
         if (Math.random() < 0.95 - 0.08 * level) {
-            it.addUnsafeEnchantment(en, level + 1);
+            ItemMeta meta = it.getItemMeta();
+            meta.getPersistentDataContainer().set(key("up"), PersistentDataType.INTEGER, level + 1);
+            it.setItemMeta(meta);
+            redraw(it);
             if (level + 1 == 10) first(p, "smith");
             p.sendMessage("§a강화 성공! +" + (level + 1));
             p.playSound(p.getLocation(), Sound.BLOCK_ANVIL_USE, 1f, 1.2f);
+            p.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, p.getLocation().add(0, 1, 0), 30, 0.4, 0.6, 0.4, 0.2);
             if (level + 1 >= 8) say("§6⚒ " + p.getName() + "님이 +" + (level + 1) + " 강화에 성공했어요!");
         } else {
             p.sendMessage("§c강화 실패...");
@@ -588,7 +821,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     // ── 뽑기: 룰렛 연출 ──
     static class Menu implements InventoryHolder {
         Inventory inv;
-        boolean titles;
+        String mode = "";
         public Inventory getInventory() { return inv; }
     }
     record Prize(int weight, int tier, String name, ItemStack icon, java.util.function.Consumer<Player> give) {}
@@ -620,7 +853,9 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             item(2, 2, "마법이 부여된 황금 사과", new ItemStack(Material.ENCHANTED_GOLDEN_APPLE)),
             cash(1, 3, 100000),
             item(1, 3, "겉날개", new ItemStack(Material.ELYTRA))));
-        for (Magic m : MAGICS) list.add(item(1, 2, "특수 인챈트: " + m.name, book(m)));
+        list.add(item(9, 1, "마법석 2개", many(stone(), 2)));
+        list.add(item(5, 2, "마법석 6개", many(stone(), 6)));
+        list.add(item(1, 3, "마법석 30개", many(stone(), 30)));
         return list;
     }
     Prize draw(List<Prize> list) {
@@ -778,7 +1013,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
     void titleMenu(Player p) {
         Menu menu = new Menu();
-        menu.titles = true;
+        menu.mode = "titles";
         menu.inv = Bukkit.createInventory(menu, 27, Component.text("칭호 (클릭해서 장착)"));
         for (int i = 0; i < TITLES.size(); i++) {
             Title t = TITLES.get(i);
@@ -799,7 +1034,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         e.setCancelled(true);
         Player p = (Player) e.getWhoClicked();
         int slot = e.getRawSlot();
-        if (!menu.titles || slot < 0 || slot >= TITLES.size() || !owns(p, TITLES.get(slot))) return;
+        if (menu.mode.equals("main")) { mainClick(p, slot); return; }
+        if (!menu.mode.equals("titles") || slot < 0 || slot >= TITLES.size() || !owns(p, TITLES.get(slot))) return;
         ranks.set(p.getUniqueId() + ".title", TITLES.get(slot).id);
         saveRanks();
         applyTitle(p);
@@ -824,6 +1060,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             p.getInventory().addItem(new ItemStack(Material.JUKEBOX, 4), can());
         }
         applyTitle(p);
+        boards.remove(p.getUniqueId());
         String day = today().toString();
         if (!day.equals(p.getPersistentDataContainer().get(key("day"), PersistentDataType.STRING))) {
             p.getPersistentDataContainer().set(key("day"), PersistentDataType.STRING, day);
@@ -835,6 +1072,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
 
     static class Shop implements InventoryHolder {
         Inventory inv;
+        String mode = "buy"; // buy, crop, fish
         final Map<Integer, ItemStack> goods = new HashMap<>();
         final Map<Integer, Integer> cost = new HashMap<>();
         public Inventory getInventory() { return inv; }
@@ -842,12 +1080,105 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     void sellSlot(Shop s, int slot, ItemStack item, int price) {
         ItemStack icon = item.clone();
         ItemMeta meta = icon.getItemMeta();
-        meta.lore(List.of(Component.text("§6" + price + "원")));
+        List<Component> lore = meta.hasLore() ? new ArrayList<>(meta.lore()) : new ArrayList<>();
+        lore.add(Component.text("§6가격 " + price + "원"));
+        meta.lore(lore);
         icon.setItemMeta(meta);
         s.inv.setItem(slot, icon);
         s.goods.put(slot, item);
         s.cost.put(slot, price);
     }
+    ItemStack button(Material m, String name, String... lines) {
+        ItemStack it = make(m, name, null, "button", "1");
+        ItemMeta meta = it.getItemMeta();
+        meta.lore(Arrays.stream(lines).map(x -> (Component) Component.text("§7" + x)).toList());
+        it.setItemMeta(meta);
+        return it;
+    }
+    ItemStack wallet(Player p) { return button(Material.GOLD_INGOT, "§6내 돈: " + money(p) + "원"); }
+    void openShop(Player p) {
+        Shop s = new Shop();
+        s.inv = Bukkit.createInventory(s, 54, Component.text("상점 | 오늘 2배: " + special().name));
+        for (int i = 0; i < CROPS.size(); i++) sellSlot(s, i, seed(CROPS.get(i)), CROPS.get(i).seed);
+        sellSlot(s, 9, new ItemStack(Material.JUKEBOX), 150);
+        sellSlot(s, 10, can(), 300);
+        sellSlot(s, 11, orb(), 800);
+        sellSlot(s, 12, scroll(), 500);
+        sellSlot(s, 18, stone(), 3000);
+        sellSlot(s, 19, new ItemStack(Material.LODESTONE), 2000);
+        s.inv.setItem(45, button(Material.ANVIL, "§e장비 강화", "손에 든 장비를 강화해요"));
+        s.inv.setItem(46, button(Material.CHEST, "§d뽑기 10000원"));
+        s.inv.setItem(47, button(Material.NAME_TAG, "§b칭호 도감"));
+        s.inv.setItem(49, wallet(p));
+        s.inv.setItem(52, button(Material.WHEAT, "§a작물 판매"));
+        s.inv.setItem(53, button(Material.COD, "§b물고기 판매"));
+        p.openInventory(s.inv);
+    }
+    boolean sellable(ItemStack it, String mode) { return tag(it, mode) != null && value(it) > 0; }
+    boolean rare(ItemStack it) { return tag(it, "gold") != null || tag(it, "special") != null; }
+    void openSell(Player p, String mode) {
+        Shop s = new Shop();
+        s.mode = mode;
+        s.inv = Bukkit.createInventory(s, 54, Component.text(mode.equals("crop") ? "작물 판매" : "물고기 판매"));
+        fillSell(p, s);
+        p.openInventory(s.inv);
+    }
+    void fillSell(Player p, Shop s) {
+        s.inv.clear();
+        ItemStack[] bag = p.getInventory().getStorageContents();
+        for (int i = 0; i < bag.length; i++) {
+            if (!sellable(bag[i], s.mode)) continue;
+            ItemStack icon = bag[i].clone();
+            ItemMeta meta = icon.getItemMeta();
+            List<Component> lore = new ArrayList<>(List.of(Component.text("§6판매가 " + value(bag[i]) + "원 §7(클릭)")));
+            if (rare(bag[i])) lore.add(Component.text("§d✨ 특별! 모두 팔기에서 제외돼요"));
+            meta.lore(lore);
+            icon.setItemMeta(meta);
+            s.inv.setItem(i, icon);
+        }
+        s.inv.setItem(45, button(Material.ARROW, "§f상점으로"));
+        s.inv.setItem(49, wallet(p));
+        s.inv.setItem(53, button(Material.EMERALD, "§a일반 등급 모두 팔기", "특별한 건 남겨둬요"));
+    }
+    void openMain(Player p) {
+        Menu menu = new Menu();
+        menu.mode = "main";
+        menu.inv = Bukkit.createInventory(menu, 27, Component.text("써니팜 메뉴"));
+        menu.inv.setItem(4, wallet(p));
+        menu.inv.setItem(10, button(Material.EMERALD, "§a상점"));
+        menu.inv.setItem(11, button(Material.WHEAT, "§a작물 판매"));
+        menu.inv.setItem(12, button(Material.COD, "§b물고기 판매"));
+        menu.inv.setItem(13, button(Material.ANVIL, "§e장비 강화", "손에 든 장비를 강화해요"));
+        menu.inv.setItem(14, button(Material.CHEST, "§d뽑기 10000원"));
+        menu.inv.setItem(15, button(Material.NAME_TAG, "§b칭호 도감"));
+        menu.inv.setItem(16, button(Material.SPYGLASS, "§6자랑하기", "손에 든 아이템을 모두에게 보여줘요"));
+        p.openInventory(menu.inv);
+    }
+    void mainClick(Player p, int slot) {
+        Bukkit.getScheduler().runTask(this, () -> {
+            switch (slot) {
+                case 10 -> openShop(p);
+                case 11 -> openSell(p, "crop");
+                case 12 -> openSell(p, "fish");
+                case 13 -> { p.closeInventory(); upgrade(p); }
+                case 14 -> gacha(p);
+                case 15 -> titleMenu(p);
+                case 16 -> { p.closeInventory(); brag(p); }
+                default -> { }
+            }
+        });
+    }
+    void brag(Player p) {
+        ItemStack it = p.getInventory().getItemInMainHand();
+        if (it.getType().isAir()) { p.sendMessage("§c자랑할 아이템을 손에 들어주세요."); return; }
+        Bukkit.broadcast(Component.text("§e[자랑] " + p.getName() + "님: ").append(it.displayName()));
+    }
+    @EventHandler public void swapMenu(PlayerSwapHandItemsEvent e) { // 웅크리고 F
+        if (!e.getPlayer().isSneaking()) return;
+        e.setCancelled(true);
+        openMain(e.getPlayer());
+    }
+
     @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!(sender instanceof Player p)) return true;
         if (cmd.getName().equals("money")) { p.sendMessage("§6소지금: " + money(p) + "원"); return true; }
@@ -864,6 +1195,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             return true;
         }
         switch (cmd.getName()) {
+            case "menu" -> { openMain(p); return true; }
+            case "brag" -> { brag(p); return true; }
             case "upgrade" -> { upgrade(p); return true; }
             case "gacha" -> { gacha(p); return true; }
             case "title" -> { titleMenu(p); return true; }
@@ -876,55 +1209,45 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             }
             default -> { }
         }
-        Shop s = new Shop();
-        s.inv = Bukkit.createInventory(s, 54, Component.text("상점 | 오늘 2배: " + special().name));
-        for (int i = 0; i < CROPS.size(); i++) sellSlot(s, i, seed(CROPS.get(i)), CROPS.get(i).seed);
-        sellSlot(s, 9, new ItemStack(Material.JUKEBOX), 150);
-        sellSlot(s, 10, can(), 300);
-        sellSlot(s, 11, orb(), 800);
-        sellSlot(s, 12, scroll(), 500);
-        s.inv.setItem(35, make(Material.EMERALD, "§a작물·물고기 모두 팔기", null, "button", "sell"));
-        for (int i = 0; i < MAGICS.size(); i++) sellSlot(s, 18 + i, book(MAGICS.get(i)), MAGICS.get(i).price);
-        s.inv.setItem(45, make(Material.ANVIL, "§e장비 강화 (손에 든 장비)", null, "button", "up"));
-        s.inv.setItem(46, make(Material.CHEST, "§d뽑기 10000원", null, "button", "gacha"));
-        s.inv.setItem(47, make(Material.NAME_TAG, "§b칭호 도감", null, "button", "title"));
-        p.openInventory(s.inv);
+        openShop(p);
         return true;
     }
     @EventHandler public void shopClick(InventoryClickEvent e) {
         if (!(e.getView().getTopInventory().getHolder() instanceof Shop s)) return;
         e.setCancelled(true);
         Player p = (Player) e.getWhoClicked();
-        if (e.getClickedInventory() == e.getView().getTopInventory()) {
-            if (e.getSlot() == 35) {
-                int gain = 0;
-                ItemStack[] bag = p.getInventory().getStorageContents();
-                for (int i = 0; i < bag.length; i++) {
-                    int v = value(bag[i]);
-                    if (v > 0) { gain += v; p.getInventory().setItem(i, null); }
-                }
+        int slot = e.getRawSlot();
+        if (slot < 0 || slot >= 54) return;
+        if (!s.mode.equals("buy")) {
+            if (slot == 45) { Bukkit.getScheduler().runTask(this, () -> openShop(p)); return; }
+            ItemStack[] bag = p.getInventory().getStorageContents();
+            int gain = 0;
+            for (int i = 0; i < bag.length; i++) {
+                boolean chosen = slot == i || (slot == 53 && !rare(bag[i]));
+                if (!chosen || !sellable(bag[i], s.mode)) continue;
+                gain += value(bag[i]);
+                p.getInventory().setItem(i, null);
+            }
+            if (gain > 0) {
                 money(p, money(p) + gain);
                 p.sendMessage("§a+" + gain + "원");
-            } else if (e.getSlot() == 45) { upgrade(p); }
-            else if (e.getSlot() == 46) { gacha(p); }
-            else if (e.getSlot() == 47) { titleMenu(p); }
-            else {
-                ItemStack item = s.goods.get(e.getSlot());
-                if (item == null) return;
-                int price = s.cost.get(e.getSlot());
-                if (money(p) < price) { p.sendMessage("§c돈이 부족해요."); return; }
-                if (p.getInventory().firstEmpty() < 0) { p.sendMessage("§c인벤토리가 가득 찼어요."); return; }
-                money(p, money(p) - price);
-                p.getInventory().addItem(item.clone());
+                p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1f);
             }
-        } else {
-            int gain = value(e.getCurrentItem());
-            if (gain == 0) return;
-            money(p, money(p) + gain);
-            e.setCurrentItem(null);
-            p.sendMessage("§a+" + gain + "원");
+            fillSell(p, s);
+            return;
         }
-        p.sendActionBar(Component.text("§6소지금: " + money(p) + "원"));
+        if (slot == 45) { p.closeInventory(); upgrade(p); return; }
+        if (slot == 46) { gacha(p); return; }
+        if (slot == 47) { titleMenu(p); return; }
+        if (slot == 52) { Bukkit.getScheduler().runTask(this, () -> openSell(p, "crop")); return; }
+        if (slot == 53) { Bukkit.getScheduler().runTask(this, () -> openSell(p, "fish")); return; }
+        ItemStack item = s.goods.get(slot);
+        if (item == null) return;
+        int price = s.cost.get(slot);
+        if (p.getInventory().firstEmpty() < 0) { p.sendMessage("§c인벤토리가 가득 찼어요."); return; }
+        if (!pay(p, price)) return;
+        p.getInventory().addItem(item.clone());
+        s.inv.setItem(49, wallet(p));
     }
     @EventHandler public void shopDrag(InventoryDragEvent e) {
         if (e.getView().getTopInventory().getHolder() instanceof Shop) e.setCancelled(true);

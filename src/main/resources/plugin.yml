@@ -3,6 +3,8 @@ version: '1.0'
 main: farm.SunnyFarm
 api-version: '1.21'
 commands:
+  menu: { aliases: [메뉴] }
+  brag: { aliases: [자랑] }
   upgrade: { aliases: [강화] }
   gacha: { aliases: [뽑기] }
   title: { aliases: [칭호] }
