@@ -1035,7 +1035,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         e.setCancelled(true);
         Player p = (Player) e.getWhoClicked();
         int slot = e.getRawSlot();
-        if (menu.mode.equals("main")) { mainClick(p, slot); return; }
+        if (menu.mode.equals("main") || menu.mode.equals("sell")) { mainClick(p, menu.mode, slot); return; }
         if (!menu.mode.equals("titles") || slot < 0 || slot >= TITLES.size() || !owns(p, TITLES.get(slot))) return;
         ranks.set(p.getUniqueId() + ".title", TITLES.get(slot).id);
         saveRanks();
@@ -1226,12 +1226,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         sellSlot(s, 12, scroll(), 500);
         sellSlot(s, 18, stone(), 3000);
         sellSlot(s, 19, new ItemStack(Material.LODESTONE), 2000);
-        s.inv.setItem(45, button(Material.ANVIL, "§e장비 강화", "손에 든 장비를 강화해요"));
-        s.inv.setItem(46, button(Material.CHEST, "§d뽑기 10000원"));
-        s.inv.setItem(47, button(Material.NAME_TAG, "§b칭호 도감"));
         s.inv.setItem(49, wallet(p));
-        s.inv.setItem(52, button(Material.WHEAT, "§a작물 판매"));
-        s.inv.setItem(53, button(Material.COD, "§b물고기 판매"));
         p.openInventory(s.inv);
     }
     boolean sellable(ItemStack it, String mode) { return tag(it, mode) != null && value(it) > 0; }
@@ -1256,7 +1251,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             icon.setItemMeta(meta);
             s.inv.setItem(i, icon);
         }
-        s.inv.setItem(45, button(Material.ARROW, "§f상점으로"));
+        s.inv.setItem(45, button(Material.ARROW, "§f뒤로"));
         s.inv.setItem(49, wallet(p));
         s.inv.setItem(53, button(Material.EMERALD, "§a일반 등급 모두 팔기", "특별한 건 남겨둬요"));
     }
@@ -1265,29 +1260,120 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         menu.mode = "main";
         menu.inv = Bukkit.createInventory(menu, 27, Component.text("써니팜 메뉴"));
         menu.inv.setItem(4, wallet(p));
-        menu.inv.setItem(10, button(Material.EMERALD, "§a상점"));
-        menu.inv.setItem(11, button(Material.WHEAT, "§a작물 판매"));
-        menu.inv.setItem(12, button(Material.COD, "§b물고기 판매"));
-        menu.inv.setItem(13, button(Material.ANVIL, "§e장비 강화", "손에 든 장비를 강화해요"));
-        menu.inv.setItem(14, button(Material.CHEST, "§d뽑기 10000원"));
-        menu.inv.setItem(15, button(Material.NAME_TAG, "§b칭호 도감"));
-        menu.inv.setItem(16, button(Material.SPYGLASS, "§6자랑하기", "손에 든 아이템을 모두에게 보여줘요"));
+        menu.inv.setItem(11, button(Material.NAME_TAG, "§b칭호 도감"));
+        menu.inv.setItem(13, button(Material.GOLD_BLOCK, "§e부자 랭킹"));
+        menu.inv.setItem(15, button(Material.SPYGLASS, "§6자랑하기", "손에 든 아이템을 모두에게 보여줘요"));
+        menu.inv.setItem(22, button(Material.EMERALD, "§a사고팔기 · 강화 · 뽑기", "광장 상인에게 가세요"));
         p.openInventory(menu.inv);
     }
-    void mainClick(Player p, int slot) {
+    void openSellMenu(Player p) {
+        Menu menu = new Menu();
+        menu.mode = "sell";
+        menu.inv = Bukkit.createInventory(menu, 27, Component.text("무엇을 팔까요?"));
+        menu.inv.setItem(4, wallet(p));
+        menu.inv.setItem(11, button(Material.WHEAT, "§a작물 판매"));
+        menu.inv.setItem(15, button(Material.COD, "§b물고기 판매"));
+        p.openInventory(menu.inv);
+    }
+    void mainClick(Player p, String mode, int slot) {
         Bukkit.getScheduler().runTask(this, () -> {
+            if (mode.equals("sell")) {
+                if (slot == 11) openSell(p, "crop");
+                if (slot == 15) openSell(p, "fish");
+                return;
+            }
             switch (slot) {
-                case 10 -> openShop(p);
-                case 11 -> openSell(p, "crop");
-                case 12 -> openSell(p, "fish");
-                case 13 -> { p.closeInventory(); upgrade(p); }
-                case 14 -> gacha(p);
-                case 15 -> titleMenu(p);
-                case 16 -> { p.closeInventory(); brag(p); }
+                case 11 -> titleMenu(p);
+                case 13 -> { p.closeInventory(); p.performCommand("sunnyfarm:rank"); }
+                case 15 -> { p.closeInventory(); brag(p); }
                 default -> { }
             }
         });
     }
+
+    // ───────── 상인 NPC · 상점 가판대 ─────────
+    static final Map<String, String> NPCS = Map.of("shop", "§a§l잡화 상인", "sell", "§e§l수매 상인",
+        "upgrade", "§c§l대장장이", "gacha", "§d§l뽑기 상인");
+    void npc(Location at, String type) {
+        at.getWorld().spawn(at, Villager.class, v -> {
+            v.customName(Component.text(NPCS.get(type)));
+            v.setCustomNameVisible(true);
+            v.setProfession(type.equals("shop") ? Villager.Profession.FARMER : type.equals("sell") ? Villager.Profession.FISHERMAN
+                : type.equals("upgrade") ? Villager.Profession.WEAPONSMITH : Villager.Profession.CLERIC);
+            v.setAI(false);
+            v.setInvulnerable(true);
+            v.setSilent(true);
+            v.setRemoveWhenFarAway(false);
+            v.getPersistentDataContainer().set(key("npc"), PersistentDataType.STRING, type);
+        });
+    }
+    void npcCommand(Player p, String[] args) { // /npc shop|sell|upgrade|gacha|remove
+        String type = args.length > 0 ? args[0] : "";
+        if (type.equals("remove")) {
+            p.getNearbyEntities(3, 3, 3).stream()
+                .filter(x -> x.getPersistentDataContainer().has(key("npc"), PersistentDataType.STRING))
+                .forEach(Entity::remove);
+            p.sendMessage("§e근처 상인을 지웠어요.");
+        } else if (NPCS.containsKey(type)) {
+            Location at = p.getLocation().getBlock().getLocation().add(0.5, 0, 0.5);
+            at.setYaw(p.getLocation().getYaw());
+            npc(at, type);
+        } else p.sendMessage("§c사용법: /npc shop | sell | upgrade | gacha | remove");
+    }
+    void stall(Player p) { // 서 있는 곳에, 바라보는 쪽이 손님 쪽인 7x3 가판대
+        BlockFace front = p.getFacing();
+        int fx = front.getModX(), fz = front.getModZ();
+        Block o = p.getLocation().getBlock();
+        java.util.function.BiFunction<Integer, Integer, Block> at = (a, d) -> o.getRelative(-fz * a + fx * d, 0, fx * a + fz * d);
+        for (int a = -3; a <= 3; a++)
+            for (int d = -1; d <= 1; d++)
+                for (int y = 0; y <= 3; y++)
+                    if (at.apply(a, d).getRelative(0, y, 0).getState() instanceof org.bukkit.block.TileState) {
+                        p.sendMessage("§c이 자리에 상자나 밭 같은 블록이 있어요.");
+                        return;
+                    }
+        for (int a = -3; a <= 3; a++)
+            for (int d = -1; d <= 1; d++) {
+                Block base = at.apply(a, d);
+                for (int y = 0; y <= 2; y++) base.getRelative(0, y, 0).setType(Material.AIR);
+                base.getRelative(0, 3, 0).setType(a % 2 == 0 ? Material.WHITE_WOOL : Material.RED_WOOL);
+                boolean end = Math.abs(a) == 3;
+                if (d == 1) base.setType(end ? Material.BARREL : Material.SPRUCE_SLAB);
+                if (end && d != 0)
+                    for (int y = d == 1 ? 1 : 0; y <= 2; y++) base.getRelative(0, y, 0).setType(Material.OAK_FENCE);
+            }
+        for (int a : new int[]{-2, 2}) {
+            Block lamp = at.apply(a, 0).getRelative(0, 2, 0);
+            var data = (org.bukkit.block.data.type.Lantern) Material.LANTERN.createBlockData();
+            data.setHanging(true);
+            lamp.setBlockData(data);
+        }
+        String[] types = {"shop", "sell", "upgrade", "gacha"};
+        for (int i = 0; i < 4; i++) {
+            Location l = at.apply(i * 2 - 3, 0).getLocation().add(0.5, 0, 0.5);
+            l.setDirection(new org.bukkit.util.Vector(fx, 0, fz));
+            npc(l, types[i]);
+        }
+        p.teleport(at.apply(0, 3).getLocation().add(0.5, 0, 0.5));
+        p.sendMessage("§a상점을 지었어요.");
+    }
+    @EventHandler public void talk(PlayerInteractEntityEvent e) {
+        String type = e.getRightClicked().getPersistentDataContainer().get(key("npc"), PersistentDataType.STRING);
+        if (type == null) return;
+        e.setCancelled(true);
+        if (e.getHand() != EquipmentSlot.HAND) return;
+        Player p = e.getPlayer();
+        Bukkit.getScheduler().runTask(this, () -> {
+            switch (type) {
+                case "shop" -> openShop(p);
+                case "sell" -> openSellMenu(p);
+                case "upgrade" -> upgrade(p);
+                case "gacha" -> gacha(p);
+                default -> { }
+            }
+        });
+    }
+
     void brag(Player p) {
         ItemStack it = p.getInventory().getItemInMainHand();
         if (it.getType().isAir()) { p.sendMessage("§c자랑할 아이템을 손에 들어주세요."); return; }
@@ -1314,7 +1400,13 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             if (args.length > 0 && args[0].equals("boss")) boss(); else meteor();
             return true;
         }
+        if (!p.isOp() && Set.of("shop", "upgrade", "gacha").contains(cmd.getName())) {
+            p.sendMessage("§c광장에 있는 상인에게 가세요.");
+            return true;
+        }
         switch (cmd.getName()) {
+            case "npc" -> { npcCommand(p, args); return true; }
+            case "stall" -> { stall(p); return true; }
             case "menu" -> { openMain(p); return true; }
             case "plaza" -> { plaza(p); return true; }
             case "protect" -> { protect(p, args); return true; }
@@ -1348,7 +1440,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         int slot = e.getRawSlot();
         if (slot < 0 || slot >= 54) return;
         if (!s.mode.equals("buy")) {
-            if (slot == 45) { Bukkit.getScheduler().runTask(this, () -> openShop(p)); return; }
+            if (slot == 45) { Bukkit.getScheduler().runTask(this, () -> openSellMenu(p)); return; }
             ItemStack[] bag = p.getInventory().getStorageContents();
             int gain = 0;
             for (int i = 0; i < bag.length; i++) {
@@ -1365,11 +1457,6 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             fillSell(p, s);
             return;
         }
-        if (slot == 45) { p.closeInventory(); upgrade(p); return; }
-        if (slot == 46) { gacha(p); return; }
-        if (slot == 47) { titleMenu(p); return; }
-        if (slot == 52) { Bukkit.getScheduler().runTask(this, () -> openSell(p, "crop")); return; }
-        if (slot == 53) { Bukkit.getScheduler().runTask(this, () -> openSell(p, "fish")); return; }
         ItemStack item = s.goods.get(slot);
         if (item == null) return;
         int price = s.cost.get(slot);

@@ -3,6 +3,8 @@ version: '1.0'
 main: farm.SunnyFarm
 api-version: '1.21'
 commands:
+  npc: { permission: sunnyfarm.event }
+  stall: { aliases: [상점짓기], permission: sunnyfarm.event }
   protect: { aliases: [보호], permission: sunnyfarm.event }
   givemoney: { aliases: [돈지급], permission: sunnyfarm.event }
   plaza: { aliases: [광장], permission: sunnyfarm.event }
