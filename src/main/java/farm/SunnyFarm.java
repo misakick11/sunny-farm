@@ -185,6 +185,14 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
     @EventHandler(priority = EventPriority.HIGH) public void death(PlayerDeathEvent e) {
         Player p = e.getEntity();
+        var why = p.getLastDamageCause();
+        if (why != null) switch (why.getCause()) {
+            case LAVA -> stat(p, "lava", 1);
+            case FALL -> stat(p, "fall", 1);
+            case DROWNING -> stat(p, "drown", 1);
+            case VOID -> stat(p, "void", 1);
+            default -> { }
+        }
         if (p.getOpenInventory().getTopInventory().getHolder() instanceof Work w) {
             if (w.finish != null) w.finish.run();
             ItemStack held = w.mode.equals("gacha") ? null : w.inv.getItem(SLOT);
@@ -316,6 +324,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             e.setCancelled(true);
             if (d != null || !b.getRelative(BlockFace.UP).getType().isAir()) return;
             plant(b, seedCrop);
+            stat(p, "plant", 1);
             p.swingMainHand();
             p.playSound(p.getLocation(), Sound.ITEM_CROP_PLANT, 1f, 1f);
             hand.setAmount(hand.getAmount() - 1);
@@ -354,6 +363,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         var hit = p.rayTraceBlocks(5, FluidCollisionMode.SOURCE_ONLY);
         if (hit != null && hit.getHitBlock() != null && hit.getHitBlock().getType() == Material.WATER) {
             setWater(hand, CAN_MAX);
+            stat(p, "water", 1);
             p.swingMainHand();
             p.playSound(p.getLocation(), Sound.ITEM_BUCKET_FILL, 1f, 1.3f);
             p.sendActionBar(Component.text("§b물을 가득 채웠어요"));
@@ -518,6 +528,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             if (Math.random() < 0.15 * lv(hand, "miner"))
                 b.getDrops(hand, p).forEach(x -> b.getWorld().dropItemNaturally(b.getLocation(), x));
         }
+        if (ore && p.getGameMode() == GameMode.SURVIVAL) stat(p, "ore", 1);
         int smelt = lv(hand, "smelt");
         if (smelt > 0 && p.getGameMode() == GameMode.SURVIVAL && Math.random() < new double[]{0.4, 0.7, 1}[smelt - 1]) {
             Material out = m.name().endsWith("IRON_ORE") ? Material.IRON_INGOT : m.name().endsWith("GOLD_ORE") ? Material.GOLD_INGOT
@@ -673,6 +684,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         } else {
             p.sendMessage("§7낡은 상자를 건졌는데... 좀비가 튀어나왔다!");
             p.getWorld().spawn(p.getLocation().add(1, 0, 1), Drowned.class);
+            stat(p, "junk", 1);
         }
     }
 
@@ -701,6 +713,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             say("§6🎣 " + p.getName() + "님이 " + fish.name + " " + size + "cm를 낚았어요!");
         ranks.set(p.getUniqueId() + ".size", Math.max(stat(p.getUniqueId(), "size"), size));
         stat(p, "fish", 1);
+        if (size <= 12) stat(p, "tiny", 1);
         if (fish.id.equals("goldkoi")) first(p, "dragon");
         return it;
     }
@@ -752,6 +765,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     boolean pay(Player p, int price) {
         if (money(p) < price) { p.sendMessage("§c돈이 부족해요. (필요: " + price + "원)"); return false; }
         money(p, money(p) - price);
+        if (money(p) == 0) stat(p, "broke", 1);
         return true;
     }
     static final int[] UP_CHANCE = {90, 80, 70, 55, 45, 35, 25, 18, 12, 7}; // +1 ~ +10 성공 확률(%)
@@ -773,7 +787,9 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             p.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, p.getLocation().add(0, 1, 0), 30, 0.4, 0.6, 0.4, 0.2);
             if (level + 1 >= 8) say("§6⚒ " + p.getName() + "님이 +" + (level + 1) + " 강화에 성공했어요!");
         } else {
-            if (level >= 6 && Math.random() < 0.5) { // +6부터: 실패의 절반은 한 단계 하락
+            stat(p, "upfail", 1);
+            if (level >= 6 && Math.random() < 0.5) {
+                stat(p, "updrop", 1); // +6부터: 실패의 절반은 한 단계 하락
                 ItemMeta meta = it.getItemMeta();
                 meta.getPersistentDataContainer().set(key("up"), PersistentDataType.INTEGER, level - 1);
                 it.setItemMeta(meta);
@@ -895,6 +911,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             meta.getPersistentDataContainer().set(key("magic"), PersistentDataType.STRING, m.id + ":" + level);
             target.setItemMeta(meta);
             redraw(target);
+            stat(p, "ench", 1);
+            if (level == 3) first(p, "wizard");
             w.inv.setItem(BUTTON, button(Material.NETHER_STAR, "§d§l" + m.name + " " + ROMAN[level], m.how, "장비를 클릭하면 가져와요"));
             p.playSound(p.getLocation(), level == 3 ? Sound.UI_TOAST_CHALLENGE_COMPLETE : Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1f, 1f);
             if (level == 3) say("§d✦ " + p.getName() + "님이 " + m.name + " III 인챈트를 뽑았어요!");
@@ -932,6 +950,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         Player p = e.getPlayer();
         if (p.isOp() && p.getGameMode() == GameMode.CREATIVE) return;
         e.setCancelled(true);
+        stat(p, "poke", 1);
         openNpc(p, e.getAttacked().getPersistentDataContainer().get(key("npc"), PersistentDataType.STRING));
     }
 
@@ -1004,6 +1023,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         pending.put(uid, () -> {
             win.give.accept(p);
             stat(p, "gacha", 1);
+            if (win.tier == 0) stat(p, "trash", 1);
             if (win.tier == 3) first(p, "heaven");
         });
         Bukkit.getScheduler().runTask(this, () -> p.openInventory(menu.inv));
@@ -1072,13 +1092,47 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Title("king_farm", "§a§l♛ 농사의 신", "top", "harvest", 500, "수확 횟수 서버 1등 (500 이상)"),
         new Title("king_fish", "§b§l♛ 낚시왕", "top", "size", 200, "가장 큰 물고기 서버 1등 (200cm 이상)"),
         new Title("king_boss", "§c§l♛ 토벌대장", "top", "boss", 10, "대장 토벌 서버 1등 (10번 이상)"),
+        new Title("sprout", "§a새싹 농부", "get", "harvest", 10, "작물 10번 수확"),
+        new Title("tycoon", "§2§l농업 재벌", "get", "harvest", 5000, "작물 5000번 수확"),
+        new Title("planter", "§a씨앗 장인", "get", "plant", 500, "씨앗 500개 심기"),
+        new Title("water", "§b물주기 달인", "get", "water", 100, "물뿌리개 100번 채우기"),
+        new Title("hobby", "§b낚시 입문", "get", "fish", 10, "물고기 10마리"),
+        new Title("shiny", "§e첫 황금", "get", "gold", 1, "황금 작물 첫 수확"),
+        new Title("midas", "§6§l미다스", "get", "gold", 100, "황금 작물 100개"),
+        new Title("seller", "§e장사꾼", "get", "sold", 100000, "누적 판매 100,000원"),
+        new Title("merchant", "§6거상", "get", "sold", 1000000, "누적 판매 1,000,000원"),
+        new Title("miner", "§7광부", "get", "ore", 500, "광석 500개 채굴"),
+        new Title("slayer", "§c몬스터 사냥꾼", "get", "kill", 500, "몬스터 500마리 처치"),
+        new Title("veteran", "§4토벌의 전설", "get", "boss", 30, "밭 도둑 대장 30번 토벌"),
+        new Title("meteor10", "§d§l별의 주인", "get", "meteor", 10, "별똥별 10번 차지"),
+        new Title("mole30", "§e두더지의 천적", "get", "mole", 30, "황금 두더지 30마리"),
+        new Title("gamble100", "§5§l도박왕", "get", "gacha", 100, "뽑기 100번"),
+        new Title("mage", "§d마법 연구가", "get", "ench", 30, "인챈트 30번"),
+        new Title("rich2", "§6만석꾼", "get", "money", 500000, "소지금 500,000원"),
+        new Title("lava", "§6뜨거운 맛", "hidden", "lava", 1, "숨겨진 조건"),
+        new Title("gravity", "§7중력 체험자", "hidden", "fall", 10, "숨겨진 조건"),
+        new Title("swim", "§9맥주병", "hidden", "drown", 3, "숨겨진 조건"),
+        new Title("abyss", "§8심연을 본 자", "hidden", "void", 1, "숨겨진 조건"),
+        new Title("anvil", "§4모루의 원수", "hidden", "updrop", 5, "숨겨진 조건"),
+        new Title("unlucky", "§8꺾이지 않는 마음", "hidden", "upfail", 50, "숨겨진 조건"),
+        new Title("guest", "§3불청객 수집가", "hidden", "junk", 5, "숨겨진 조건"),
+        new Title("tiny", "§f월척...?", "hidden", "tiny", 10, "숨겨진 조건"),
+        new Title("dud", "§8꽝손", "hidden", "trash", 30, "숨겨진 조건"),
+        new Title("show", "§d관심 받고 싶어", "hidden", "brag", 30, "숨겨진 조건"),
+        new Title("angel", "§f§l기부 천사", "hidden", "sent", 50000, "숨겨진 조건"),
+        new Title("broke", "§7빈털터리", "hidden", "broke", 1, "숨겨진 조건"),
+        new Title("gourmet", "§2괴식 미식가", "hidden", "rotten", 20, "숨겨진 조건"),
+        new Title("sleepy", "§9잠꾸러기", "hidden", "sleep", 20, "숨겨진 조건"),
+        new Title("bully", "§c상인 괴롭히기", "hidden", "poke", 50, "숨겨진 조건"),
+        new Title("million", "§6§l★ 최초의 백만장자", "first", "", 0, "서버 최초 소지금 1,000,000원"),
+        new Title("wizard", "§b§l★ 마법의 선구자", "first", "", 0, "서버 최초 III 인챈트"),
         new Title("smith", "§d§l★ 전설의 대장장이", "first", "", 0, "서버 최초 +10 강화"),
         new Title("dragon", "§e§l★ 용왕의 선택", "first", "", 0, "서버 최초 황금 비단잉어"),
         new Title("heaven", "§5§l★ 하늘이 내린 자", "first", "", 0, "서버 최초 뽑기 전설 등급"));
 
     int stat(UUID u, String k) { return ranks.getInt(u + "." + k); }
     boolean owns(Player p, Title t) {
-        if (!t.kind.equals("get")) return p.getUniqueId().toString().equals(ranks.getString("unique." + t.id));
+        if (!t.kind.equals("get") && !t.kind.equals("hidden")) return p.getUniqueId().toString().equals(ranks.getString("unique." + t.id));
         return ranks.getBoolean(p.getUniqueId() + ".got." + t.id);
     }
     void saveRanks() {
@@ -1093,7 +1147,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         ranks.set(u + ".name", p.getName());
         for (Title t : TITLES) {
             if (t.kind.equals("first") || stat(u, t.stat) < t.need || owns(p, t)) continue;
-            if (t.kind.equals("get")) {
+            if (t.kind.equals("get") || t.kind.equals("hidden")) {
                 ranks.set(u + ".got." + t.id, true);
                 celebrate(p, t);
                 continue;
@@ -1117,9 +1171,9 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         TITLES.stream().filter(t -> t.id.equals(id)).forEach(t -> celebrate(p, t));
     }
     void celebrate(Player p, Title t) {
-        say("§e" + p.getName() + "님이 칭호 " + t.name + " §e획득!");
+        say("§e" + p.getName() + "님이 " + (t.kind.equals("hidden") ? "§d§l히든 §e" : "") + "칭호 " + t.name + " §e획득!");
         p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
-        if (!t.kind.equals("get")) firework(p.getLocation(), 3);
+        if (!t.kind.equals("get")) firework(p.getLocation(), t.kind.equals("hidden") ? 2 : 3);
     }
     void applyTitle(Player p) {
         String id = ranks.getString(p.getUniqueId() + ".title", "");
@@ -1131,13 +1185,14 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     void titleMenu(Player p) {
         Menu menu = new Menu();
         menu.mode = "titles";
-        menu.inv = Bukkit.createInventory(menu, 27, Component.text("칭호 (클릭해서 장착)"));
+        menu.inv = Bukkit.createInventory(menu, 54, Component.text("칭호 (클릭해서 장착)"));
         for (int i = 0; i < TITLES.size(); i++) {
             Title t = TITLES.get(i);
             ItemStack it = new ItemStack(owns(p, t) ? Material.NAME_TAG : Material.GRAY_DYE);
             ItemMeta meta = it.getItemMeta();
-            meta.displayName(Component.text(t.name));
-            String holder = t.kind.equals("get") ? null : ranks.getString("unique." + t.id);
+            boolean secret = t.kind.equals("hidden") && !owns(p, t);
+            meta.displayName(Component.text(secret ? "§8§l???" : t.name));
+            String holder = t.kind.equals("get") || t.kind.equals("hidden") ? null : ranks.getString("unique." + t.id);
             List<Component> lore = new ArrayList<>(List.of(Component.text("§7" + t.how)));
             if (holder != null) lore.add(Component.text("§7현재 주인: " + ranks.getString(holder + ".name")));
             meta.lore(lore);
@@ -1281,12 +1336,51 @@ public class SunnyFarm extends JavaPlugin implements Listener {
                 && safe(e.getLocation().getBlock())) e.setCancelled(true);
     }
 
+    @EventHandler public void killCount(EntityDeathEvent e) {
+        if (e.getEntity() instanceof Monster && e.getEntity().getKiller() != null) stat(e.getEntity().getKiller(), "kill", 1);
+    }
+    @EventHandler(ignoreCancelled = true) public void eat(PlayerItemConsumeEvent e) {
+        if (e.getItem().getType() == Material.ROTTEN_FLESH) stat(e.getPlayer(), "rotten", 1);
+    }
+    @EventHandler(ignoreCancelled = true) public void sleepCount(PlayerBedEnterEvent e) {
+        if (e.getBedEnterResult() == PlayerBedEnterEvent.BedEnterResult.OK) stat(e.getPlayer(), "sleep", 1);
+    }
+
+    // ── 초기화: 돈, 기록, 칭호 (아이템은 그대로) ──
+    void wipe(Player p) {
+        String id = p.getUniqueId().toString();
+        ranks.set(id, null);
+        for (Title t : TITLES) if (id.equals(ranks.getString("unique." + t.id))) ranks.set("unique." + t.id, null);
+        p.getPersistentDataContainer().set(key("season"), PersistentDataType.INTEGER, getConfig().getInt("season"));
+        money(p, 500);
+        applyTitle(p);
+        p.sendMessage("§e돈, 기록, 칭호가 초기화됐어요.");
+    }
+    void resetCommand(Player p, String[] args) {
+        if (args.length >= 1 && (args[0].equals("all") || args[0].equals("전체"))) {
+            if (args.length < 2 || !(args[1].equals("confirm") || args[1].equals("확인"))) {
+                p.sendMessage("§c모두의 돈·기록·칭호가 지워져요. 정말이면 /reset all confirm");
+                return;
+            }
+            getConfig().set("season", getConfig().getInt("season") + 1); // 접속 안 한 사람은 들어올 때 초기화
+            saveConfig();
+            ranks = new YamlConfiguration();
+            getServer().getOnlinePlayers().forEach(this::wipe);
+            saveRanks();
+            return;
+        }
+        Player target = args.length == 0 ? p : Bukkit.getPlayerExact(args[0]);
+        if (target == null) { p.sendMessage("§c접속 중인 닉네임이 아니에요."); return; }
+        wipe(target);
+    }
+
     // ───────── 돈 · 상점 ─────────
     int money(Player p) { return p.getPersistentDataContainer().getOrDefault(key("money"), PersistentDataType.INTEGER, 0); }
     void money(Player p, int v) {
         p.getPersistentDataContainer().set(key("money"), PersistentDataType.INTEGER, v);
         ranks.set(p.getUniqueId() + ".name", p.getName());
         ranks.set(p.getUniqueId() + ".money", v);
+        if (v >= 1000000) first(p, "million");
         check(p);
     }
     @EventHandler public void join(PlayerJoinEvent e) {
@@ -1295,6 +1389,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             money(p, 500);
             p.getInventory().addItem(new ItemStack(Material.JUKEBOX, 4), can());
         }
+        if (p.getPersistentDataContainer().getOrDefault(key("season"), PersistentDataType.INTEGER, 0) != getConfig().getInt("season"))
+            wipe(p);
         applyTitle(p);
         boards.remove(p.getUniqueId());
         String day = today().toString();
@@ -1484,6 +1580,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     void brag(Player p) {
         ItemStack it = p.getInventory().getItemInMainHand();
         if (it.getType().isAir()) { p.sendMessage("§c자랑할 아이템을 손에 들어주세요."); return; }
+        stat(p, "brag", 1);
         Bukkit.broadcast(Component.text("§e[자랑] " + p.getName() + "님: ").append(it.displayName()));
     }
     @EventHandler public void swapMenu(PlayerSwapHandItemsEvent e) { // 웅크리고 F
@@ -1513,6 +1610,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         }
         switch (cmd.getName()) {
             case "npc" -> { npcCommand(p, args); return true; }
+            case "reset" -> { resetCommand(p, args); return true; }
             case "stall" -> { stall(p); return true; }
             case "menu" -> { openMain(p); return true; }
             case "plaza" -> { plaza(p); return true; }
@@ -1532,7 +1630,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
                 Player to = args.length == 2 ? Bukkit.getPlayerExact(args[0]) : null;
                 int amount = args.length == 2 && args[1].matches("\\d{1,8}") ? Integer.parseInt(args[1]) : 0;
                 if (to == null || to == p || amount <= 0) { p.sendMessage("§c사용법: /송금 닉네임 금액"); return true; }
-                if (pay(p, amount)) { reward(to, amount); p.sendMessage("§a" + to.getName() + "님에게 " + amount + "원을 보냈어요."); }
+                if (pay(p, amount)) { stat(p, "sent", amount); reward(to, amount); p.sendMessage("§a" + to.getName() + "님에게 " + amount + "원을 보냈어요."); }
                 return true;
             }
             default -> { }
@@ -1557,6 +1655,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
                 p.getInventory().setItem(i, null);
             }
             if (gain > 0) {
+                stat(p, "sold", gain);
                 money(p, money(p) + gain);
                 p.sendMessage("§a+" + gain + "원");
                 p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1f);

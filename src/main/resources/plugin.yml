@@ -3,6 +3,7 @@ version: '1.0'
 main: farm.SunnyFarm
 api-version: '1.21'
 commands:
+  reset: { aliases: [초기화], permission: sunnyfarm.event }
   npc: { permission: sunnyfarm.event }
   stall: { aliases: [상점짓기], permission: sunnyfarm.event }
   protect: { aliases: [보호], permission: sunnyfarm.event }
