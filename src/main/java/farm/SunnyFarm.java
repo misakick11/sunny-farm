@@ -773,8 +773,17 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             p.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, p.getLocation().add(0, 1, 0), 30, 0.4, 0.6, 0.4, 0.2);
             if (level + 1 >= 8) say("§6⚒ " + p.getName() + "님이 +" + (level + 1) + " 강화에 성공했어요!");
         } else {
-            p.sendMessage("§c강화 실패...");
-            p.playSound(p.getLocation(), Sound.ENTITY_ITEM_BREAK, 1f, 0.8f);
+            if (level >= 6 && Math.random() < 0.5) { // +6부터: 실패의 절반은 한 단계 하락
+                ItemMeta meta = it.getItemMeta();
+                meta.getPersistentDataContainer().set(key("up"), PersistentDataType.INTEGER, level - 1);
+                it.setItemMeta(meta);
+                redraw(it);
+                p.sendMessage("§4§l강화 실패! §c+" + level + " → +" + (level - 1) + " 로 내려갔어요");
+                p.playSound(p.getLocation(), Sound.BLOCK_ANVIL_DESTROY, 1f, 0.8f);
+            } else {
+                p.sendMessage("§c강화 실패...");
+                p.playSound(p.getLocation(), Sound.ENTITY_ITEM_BREAK, 1f, 0.8f);
+            }
         }
     }
 
@@ -814,7 +823,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             w.inv.setItem(BUTTON, it == null ? button(Material.ANVIL, "§7장비를 올려주세요", "아래 가방에서 장비를 클릭하세요")
                 : up(it) >= 10 ? button(Material.ANVIL, "§6최고 단계예요")
                 : button(Material.ANVIL, "§a§l강화하기 +" + up(it) + " → +" + (up(it) + 1), "비용 " + 1500 * (up(it) + 1) + "원",
-                    "성공 확률 " + UP_CHANCE[up(it)] + "%", "실패해도 장비는 안 깨져요"));
+                    "성공 확률 " + UP_CHANCE[up(it)] + "%", up(it) >= 6 ? "§c실패 시 50% 확률로 +" + (up(it) - 1) + " 하락 (안 깨짐)" : "실패해도 단계 유지, 안 깨져요"));
             return;
         }
         if (it == null) {
