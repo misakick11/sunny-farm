@@ -3,6 +3,7 @@ version: '1.0'
 main: farm.SunnyFarm
 api-version: '1.21'
 commands:
+  givemoney: { aliases: [돈지급], permission: sunnyfarm.event }
   plaza: { aliases: [광장], permission: sunnyfarm.event }
   menu: { aliases: [메뉴] }
   brag: { aliases: [자랑] }

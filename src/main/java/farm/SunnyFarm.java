@@ -1241,6 +1241,13 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         switch (cmd.getName()) {
             case "menu" -> { openMain(p); return true; }
             case "plaza" -> { plaza(p); return true; }
+            case "givemoney" -> { // /돈지급 금액  또는  /돈지급 닉네임 금액
+                Player to = args.length == 2 ? Bukkit.getPlayerExact(args[0]) : p;
+                String num = args.length > 0 ? args[args.length - 1] : "";
+                if (to == null || !num.matches("\\d{1,9}")) { p.sendMessage("§c사용법: /돈지급 [닉네임] 금액"); return true; }
+                reward(to, Integer.parseInt(num));
+                return true;
+            }
             case "brag" -> { brag(p); return true; }
             case "upgrade" -> { upgrade(p); return true; }
             case "gacha" -> { gacha(p); return true; }
