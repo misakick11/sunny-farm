@@ -1089,6 +1089,82 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         p.sendMessage("§a광장을 만들고 시작 지점으로 정했어요.");
     }
 
+    // ───────── 보호 구역: OP 말고는 부수기 · 설치 · 폭발 · 불 · 물 모두 차단 ─────────
+    boolean safe(Block b) {
+        for (String area : getConfig().getStringList("protect")) {
+            String[] v = area.split(",");
+            if (b.getWorld().getName().equals(v[0]) && Math.abs(b.getX() - Integer.parseInt(v[1])) <= Integer.parseInt(v[3])
+                    && Math.abs(b.getZ() - Integer.parseInt(v[2])) <= Integer.parseInt(v[3])) return true;
+        }
+        return false;
+    }
+    boolean deny(Player p, Block b) {
+        if (p.isOp() || !safe(b)) return false;
+        p.sendActionBar(Component.text("§c보호 구역이에요"));
+        return true;
+    }
+    void protect(Player p, String[] args) { // /보호 [반지름]  ·  /보호 해제
+        List<String> areas = new ArrayList<>(getConfig().getStringList("protect"));
+        Block b = p.getLocation().getBlock();
+        if (args.length > 0 && (args[0].equals("off") || args[0].equals("해제"))) {
+            areas.removeIf(a -> {
+                String[] v = a.split(",");
+                return b.getWorld().getName().equals(v[0]) && Math.abs(b.getX() - Integer.parseInt(v[1])) <= Integer.parseInt(v[3])
+                    && Math.abs(b.getZ() - Integer.parseInt(v[2])) <= Integer.parseInt(v[3]);
+            });
+            p.sendMessage("§e지금 서 있는 곳의 보호를 풀었어요.");
+        } else {
+            int r = args.length > 0 && args[0].matches("\\d{1,3}") ? Integer.parseInt(args[0]) : 15;
+            areas.add(b.getWorld().getName() + "," + b.getX() + "," + b.getZ() + "," + r);
+            p.sendMessage("§a여기를 중심으로 " + (r * 2 + 1) + "x" + (r * 2 + 1) + "칸을 보호해요. (위아래 전체)");
+            for (int i = -r; i <= r; i++) // 경계 표시
+                for (Location l : List.of(b.getLocation().add(i, 1, -r), b.getLocation().add(i, 1, r),
+                        b.getLocation().add(-r, 1, i), b.getLocation().add(r, 1, i)))
+                    p.spawnParticle(Particle.HAPPY_VILLAGER, l.add(0.5, 0, 0.5), 6, 0.2, 0.4, 0.2);
+        }
+        getConfig().set("protect", areas);
+        saveConfig();
+    }
+    @EventHandler(priority = EventPriority.LOWEST) public void safeBreak(BlockBreakEvent e) { if (deny(e.getPlayer(), e.getBlock())) e.setCancelled(true); }
+    @EventHandler(priority = EventPriority.LOWEST) public void safePlace(BlockPlaceEvent e) { if (deny(e.getPlayer(), e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void safeEmpty(PlayerBucketEmptyEvent e) { if (deny(e.getPlayer(), e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void safeFill(PlayerBucketFillEvent e) { if (deny(e.getPlayer(), e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void safeExplode(EntityExplodeEvent e) { e.blockList().removeIf(this::safe); }
+    @EventHandler public void safeBlockExplode(BlockExplodeEvent e) { e.blockList().removeIf(this::safe); }
+    @EventHandler public void safeBurn(BlockBurnEvent e) { if (safe(e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void safeChange(EntityChangeBlockEvent e) { if (safe(e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void safeIgnite(BlockIgniteEvent e) {
+        if (safe(e.getBlock()) && (e.getPlayer() == null || !e.getPlayer().isOp())) e.setCancelled(true);
+    }
+    @EventHandler public void safeFlow(BlockFromToEvent e) { if (safe(e.getToBlock()) && !safe(e.getBlock())) e.setCancelled(true); }
+    @EventHandler public void safePush(BlockPistonExtendEvent e) {
+        if (!safe(e.getBlock()) && e.getBlocks().stream().anyMatch(x -> safe(x) || safe(x.getRelative(e.getDirection())))) e.setCancelled(true);
+    }
+    @EventHandler public void safePull(BlockPistonRetractEvent e) {
+        if (!safe(e.getBlock()) && e.getBlocks().stream().anyMatch(this::safe)) e.setCancelled(true);
+    }
+    @EventHandler public void safeGrow(org.bukkit.event.world.StructureGrowEvent e) { e.getBlocks().removeIf(x -> safe(x.getBlock())); }
+    @EventHandler public void safeTrample(PlayerInteractEvent e) {
+        if (e.getAction() == Action.PHYSICAL && e.getClickedBlock() != null && safe(e.getClickedBlock())) e.setCancelled(true);
+    }
+    @EventHandler public void safeHanging(org.bukkit.event.hanging.HangingBreakEvent e) {
+        if (!safe(e.getEntity().getLocation().getBlock())) return;
+        if (e instanceof org.bukkit.event.hanging.HangingBreakByEntityEvent by && by.getRemover() instanceof Player p && p.isOp()) return;
+        e.setCancelled(true);
+    }
+    @EventHandler public void safeFrame(PlayerInteractEntityEvent e) {
+        if ((e.getRightClicked() instanceof ItemFrame || e.getRightClicked() instanceof ArmorStand)
+                && deny(e.getPlayer(), e.getRightClicked().getLocation().getBlock())) e.setCancelled(true);
+    }
+    @EventHandler public void safeDecor(EntityDamageByEntityEvent e) {
+        if (!(e.getEntity() instanceof ItemFrame || e.getEntity() instanceof ArmorStand)) return;
+        if (safe(e.getEntity().getLocation().getBlock()) && !(e.getDamager() instanceof Player p && p.isOp())) e.setCancelled(true);
+    }
+    @EventHandler public void safeSpawn(CreatureSpawnEvent e) {
+        if (e.getSpawnReason() == CreatureSpawnEvent.SpawnReason.NATURAL && e.getEntity() instanceof Monster
+                && safe(e.getLocation().getBlock())) e.setCancelled(true);
+    }
+
     // ───────── 돈 · 상점 ─────────
     int money(Player p) { return p.getPersistentDataContainer().getOrDefault(key("money"), PersistentDataType.INTEGER, 0); }
     void money(Player p, int v) {
@@ -1241,6 +1317,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         switch (cmd.getName()) {
             case "menu" -> { openMain(p); return true; }
             case "plaza" -> { plaza(p); return true; }
+            case "protect" -> { protect(p, args); return true; }
             case "givemoney" -> { // /돈지급 금액  또는  /돈지급 닉네임 금액
                 Player to = args.length == 2 ? Bukkit.getPlayerExact(args[0]) : p;
                 String num = args.length > 0 ? args[args.length - 1] : "";
