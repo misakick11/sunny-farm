@@ -783,7 +783,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             ItemStack now = p.getInventory().getItemInMainHand();
             if (!"scroll".equals(tag(now, "use"))) return;
             now.setAmount(now.getAmount() - 1);
-            p.teleport(getServer().getWorlds().get(0).getSpawnLocation().add(0.5, 0, 0.5));
+            Location home = p.getRespawnLocation(); // 침대, 없으면 시작 지점
+            p.teleport(home != null ? home : getServer().getWorlds().get(0).getSpawnLocation().add(0.5, 0, 0.5));
         }, 60L);
     }
 
@@ -1045,6 +1046,49 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         if (e.getView().getTopInventory().getHolder() instanceof Menu) e.setCancelled(true);
     }
 
+    // ───────── 시작 광장 만들기 (OP 전용) ─────────
+    void plaza(Player p) {
+        World w = p.getWorld();
+        if (w.getEnvironment() != World.Environment.NORMAL) { p.sendMessage("§c오버월드에서만 만들 수 있어요."); return; }
+        Block c = p.getLocation().getBlock().getRelative(BlockFace.DOWN);
+        int r = 8;
+        for (int x = -r; x <= r; x++) // 상자, 밭 같은 게 있으면 지우지 않고 중단
+            for (int z = -r; z <= r; z++)
+                for (int y = -1; y <= 12; y++)
+                    if (c.getRelative(x, y, z).getState() instanceof org.bukkit.block.TileState) {
+                        p.sendMessage("§c이 범위에 상자나 밭 같은 블록이 있어요. 다른 곳에서 해주세요.");
+                        return;
+                    }
+        for (int x = -r; x <= r; x++)
+            for (int z = -r; z <= r; z++) {
+                for (int y = 1; y <= 12; y++) c.getRelative(x, y, z).setType(Material.AIR, false);
+                for (int y = -4; y < 0; y++) {
+                    Block under = c.getRelative(x, y, z);
+                    if (under.getType().isAir() || under.isLiquid()) under.setType(Material.DIRT, false);
+                }
+                int edge = Math.max(Math.abs(x), Math.abs(z));
+                Material floor = edge == r ? Material.STONE_BRICKS : x == 0 || z == 0 ? Material.DIRT_PATH : Material.GRASS_BLOCK;
+                c.getRelative(x, 0, z).setType(floor, false);
+            }
+        for (int x = -r; x <= r; x += r) // 가로등
+            for (int z = -r; z <= r; z += r) {
+                if (x == 0 && z == 0) continue;
+                c.getRelative(x, 1, z).setType(Material.OAK_FENCE, false);
+                c.getRelative(x, 2, z).setType(Material.OAK_FENCE, false);
+                c.getRelative(x, 3, z).setType(Material.LANTERN, false);
+            }
+        for (int x = 3; x <= 5; x++) // 물뿌리개 채우는 연못
+            for (int z = 3; z <= 5; z++) c.getRelative(x, 0, z).setType(Material.WATER, false);
+        for (int x = -6; x <= -3; x++) // 공용 밭
+            for (int z = 3; z <= 4; z++) c.getRelative(x, 0, z).setType(Material.JUKEBOX);
+        c.getRelative(0, 1, -5).setType(Material.LODESTONE);
+        for (int x = 3; x <= 6; x += 3) // 꽃
+            for (int z = -6; z <= -3; z++) c.getRelative(x, 1, z).setType(z % 2 == 0 ? Material.POPPY : Material.DANDELION, false);
+        w.setSpawnLocation(c.getLocation().add(0, 1, 0));
+        w.setGameRule(GameRule.SPAWN_RADIUS, 0);
+        p.sendMessage("§a광장을 만들고 시작 지점으로 정했어요.");
+    }
+
     // ───────── 돈 · 상점 ─────────
     int money(Player p) { return p.getPersistentDataContainer().getOrDefault(key("money"), PersistentDataType.INTEGER, 0); }
     void money(Player p, int v) {
@@ -1196,6 +1240,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         }
         switch (cmd.getName()) {
             case "menu" -> { openMain(p); return true; }
+            case "plaza" -> { plaza(p); return true; }
             case "brag" -> { brag(p); return true; }
             case "upgrade" -> { upgrade(p); return true; }
             case "gacha" -> { gacha(p); return true; }
