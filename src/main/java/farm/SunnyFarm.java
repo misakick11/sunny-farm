@@ -184,8 +184,17 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         try { graves.save(graveFile); } catch (IOException ex) { getLogger().severe("상자 저장 실패: " + ex.getMessage()); }
     }
     @EventHandler(priority = EventPriority.HIGH) public void death(PlayerDeathEvent e) {
-        if (e.getKeepInventory() || e.getDrops().isEmpty()) return;
         Player p = e.getEntity();
+        if (p.getOpenInventory().getTopInventory().getHolder() instanceof Work w) {
+            if (w.finish != null) w.finish.run();
+            ItemStack held = w.mode.equals("gacha") ? null : w.inv.getItem(SLOT);
+            if (held != null) {
+                w.inv.setItem(SLOT, null);
+                if (p.getInventory().addItem(held.clone()).isEmpty()) e.getDrops().add(held);
+                else p.getWorld().dropItemNaturally(p.getLocation(), held);
+            }
+        }
+        if (e.getKeepInventory() || e.getDrops().isEmpty()) return;
         stat(p, "death", 1);
         Location l = p.getLocation();
         World w = l.getWorld();
@@ -294,7 +303,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         Player p = e.getPlayer();
         ItemStack hand = p.getInventory().getItemInMainHand();
         if (b != null && graves.contains(id(b))) { e.setCancelled(true); openGrave(p, b); return; }
-        if (b != null && b.getType() == Material.LODESTONE) { e.setCancelled(true); altar(p, b); return; }
+        if (b != null && b.getType() == Material.LODESTONE) { e.setCancelled(true); openWork(p, "enchant"); return; }
         if (tag(hand, "can") != null) {
             e.setCancelled(true);
             useCan(p, hand, b);
@@ -494,57 +503,6 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
 
     // ── 마법 제단: 장비를 올리면 랜덤 인챈트 ──
-    void altar(Player p, Block b) {
-        ItemStack hand = p.getInventory().getItemInMainHand();
-        List<Magic> fit = MAGICS.stream().filter(m -> m.fits(hand.getType())).toList();
-        if (fit.isEmpty()) { p.sendMessage("§d[마법 제단] §f장비를 손에 들고 우클릭하세요. 마법석 1개가 필요해요."); return; }
-        if (pending.containsKey(p.getUniqueId())) return;
-        ItemStack found = null;
-        for (ItemStack it : p.getInventory().getStorageContents())
-            if (tag(it, "stone") != null) { found = it; break; }
-        if (found == null) { p.sendMessage("§c마법석이 없어요. 상점에서 살 수 있어요."); return; }
-        found.setAmount(found.getAmount() - 1);
-        ItemStack gear = hand.clone();
-        p.getInventory().setItemInMainHand(null);
-        Magic m = fit.get((int) (Math.random() * fit.size()));
-        double r = Math.random();
-        int level = Math.min(m.max, r < 0.65 ? 1 : r < 0.92 ? 2 : 3);
-        Location at = b.getLocation().add(0.5, 1.6, 0.5);
-        ItemDisplay show = b.getWorld().spawn(at, ItemDisplay.class, d -> {
-            d.setItemStack(gear);
-            d.setPersistent(false);
-            d.setBillboard(Display.Billboard.VERTICAL);
-        });
-        pending.put(p.getUniqueId(), () -> {
-            show.remove();
-            ItemMeta meta = gear.getItemMeta();
-            meta.getPersistentDataContainer().set(key("magic"), PersistentDataType.STRING, m.id + ":" + level);
-            gear.setItemMeta(meta);
-            redraw(gear);
-            giveItem(p, gear);
-        });
-        for (int i = 0; i < 12; i++) {
-            int step = i;
-            getServer().getScheduler().runTaskLater(this, () -> {
-                if (!show.isValid()) return;
-                at.getWorld().spawnParticle(Particle.ENCHANT, at, 40, 0.3, 0.3, 0.3, 1);
-                at.getWorld().playSound(at, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1f, 0.6f + step * 0.1f);
-            }, i * 5L);
-        }
-        getServer().getScheduler().runTaskLater(this, () -> {
-            Runnable give = pending.remove(p.getUniqueId());
-            if (give == null) return;
-            give.run();
-            p.showTitle(net.kyori.adventure.title.Title.title(
-                Component.text("§d" + m.name + " " + ROMAN[level]), Component.text("§7" + m.how)));
-            p.playSound(p.getLocation(), level == 3 ? Sound.UI_TOAST_CHALLENGE_COMPLETE : Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1f, 1f);
-            if (level == 3) {
-                firework(at, 2);
-                say("§d✦ " + p.getName() + "님이 " + m.name + " III 인챈트를 뽑았어요!");
-            }
-        }, 60L);
-    }
-
     @EventHandler(ignoreCancelled = true, priority = EventPriority.HIGH) public void breakBlock(BlockBreakEvent e) {
         Block b = e.getBlock();
         Player p = e.getPlayer();
@@ -616,6 +574,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         star = null;
     }
     @Override public void onDisable() {
+        for (Player p : getServer().getOnlinePlayers())
+            if (p.getOpenInventory().getTopInventory().getHolder() instanceof Work w) takeBack(p, w);
         new ArrayList<>(pending.values()).forEach(Runnable::run);
         pending.clear();
         clearStar();
@@ -794,13 +754,10 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         money(p, money(p) - price);
         return true;
     }
-    void upgrade(Player p) { // 실패해도 장비는 안 깨짐, 돈만 사라짐
-        ItemStack it = p.getInventory().getItemInMainHand();
-        String n = it.getType().name();
-        if (!n.matches(".*_(SWORD|AXE|PICKAXE|SHOVEL|HELMET|CHESTPLATE|LEGGINGS|BOOTS)")) {
-            p.sendMessage("§c검, 도끼, 곡괭이, 삽, 갑옷을 손에 들어주세요.");
-            return;
-        }
+    boolean upgradable(ItemStack it) {
+        return it != null && it.getType().name().matches(".*_(SWORD|AXE|PICKAXE|SHOVEL|HELMET|CHESTPLATE|LEGGINGS|BOOTS)");
+    }
+    void upgrade(Player p, ItemStack it) { // 실패해도 장비는 안 깨짐, 돈만 사라짐
         int level = up(it);
         if (level >= 10) { p.sendMessage("§e이미 최고 단계예요."); return; }
         if (!pay(p, 1500 * (level + 1))) return;
@@ -819,6 +776,155 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             p.playSound(p.getLocation(), Sound.ENTITY_ITEM_BREAK, 1f, 0.8f);
         }
     }
+
+    // ───────── 작업 창: 강화 · 인챈트 · 뽑기 (버튼을 눌러야만 실행) ─────────
+    static final int SLOT = 13, BUTTON = 22;
+    static class Work implements InventoryHolder {
+        Inventory inv;
+        String mode;
+        Runnable finish; // 인챈트가 돌아가는 중이면 결과 적용
+        public Inventory getInventory() { return inv; }
+    }
+    void openWork(Player p, String mode) {
+        Work w = new Work();
+        w.mode = mode;
+        w.inv = Bukkit.createInventory(w, 27, Component.text(mode.equals("upgrade") ? "장비 강화" : mode.equals("enchant") ? "마법 제단" : "뽑기"));
+        ItemStack pane = button(Material.GRAY_STAINED_GLASS_PANE, " ");
+        for (int i = 0; i < 27; i++) w.inv.setItem(i, pane);
+        if (!mode.equals("gacha")) w.inv.setItem(SLOT, null);
+        drawWork(p, w);
+        p.openInventory(w.inv);
+    }
+    int stones(Player p) {
+        int n = 0;
+        for (ItemStack it : p.getInventory().getStorageContents())
+            if (tag(it, "stone") != null) n += it.getAmount();
+        return n;
+    }
+    void drawWork(Player p, Work w) {
+        w.inv.setItem(4, wallet(p));
+        if (w.mode.equals("gacha")) {
+            w.inv.setItem(SLOT, button(Material.CHEST, "§d§l뽑기 (10000원)", "여기를 누르면 룰렛이 돌아가요",
+                "일반 · 희귀 · 영웅 · 전설", "그냥 창을 닫으면 돈이 안 나가요"));
+            return;
+        }
+        ItemStack it = w.inv.getItem(SLOT);
+        if (w.mode.equals("upgrade")) {
+            w.inv.setItem(BUTTON, it == null ? button(Material.ANVIL, "§7장비를 올려주세요", "아래 가방에서 장비를 클릭하세요")
+                : up(it) >= 10 ? button(Material.ANVIL, "§6최고 단계예요")
+                : button(Material.ANVIL, "§a§l강화하기 +" + up(it) + " → +" + (up(it) + 1), "비용 " + 1500 * (up(it) + 1) + "원",
+                    "성공 확률 " + Math.round((0.95 - 0.08 * up(it)) * 100) + "%", "실패해도 장비는 안 깨져요"));
+            return;
+        }
+        if (it == null) {
+            w.inv.setItem(BUTTON, button(Material.AMETHYST_SHARD, "§7장비를 올려주세요", "아래 가방에서 장비를 클릭하세요"));
+            return;
+        }
+        List<String> lines = new ArrayList<>(List.of("마법석 1개 사용 (보유 " + stones(p) + "개)",
+            "이미 붙은 인챈트는 새 것으로 바뀌어요", "나올 수 있는 인챈트:"));
+        MAGICS.stream().filter(m -> m.fits(it.getType())).forEach(m -> lines.add(" - " + m.name));
+        w.inv.setItem(BUTTON, button(Material.AMETHYST_SHARD, "§d§l인챈트하기", lines.toArray(new String[0])));
+    }
+    boolean accepts(Work w, ItemStack it) {
+        if (it == null || it.getType().isAir() || it.getAmount() != 1) return false;
+        return w.mode.equals("upgrade") ? upgradable(it) : MAGICS.stream().anyMatch(m -> m.fits(it.getType()));
+    }
+    @EventHandler public void workClick(InventoryClickEvent e) {
+        if (!(e.getView().getTopInventory().getHolder() instanceof Work w)) return;
+        e.setCancelled(true); // 아이템은 아래 코드로만 옮겨서 복사·분실을 막음
+        Player p = (Player) e.getWhoClicked();
+        int slot = e.getRawSlot();
+        if (slot < 0 || w.finish != null) return;
+        if (w.mode.equals("gacha")) {
+            if (slot == SLOT) gacha(p);
+            return;
+        }
+        ItemStack held = w.inv.getItem(SLOT);
+        if (slot >= 27) { // 가방에서 올리기
+            ItemStack it = e.getCurrentItem();
+            if (!accepts(w, it)) return;
+            w.inv.setItem(SLOT, it.clone());
+            e.setCurrentItem(held);
+        } else if (slot == SLOT && held != null) { // 내리기
+            w.inv.setItem(SLOT, null);
+            giveItem(p, held);
+        } else if (slot == BUTTON && held != null) {
+            if (w.mode.equals("upgrade")) upgrade(p, held); else enchant(p, w);
+        }
+        if (w.finish == null) drawWork(p, w);
+    }
+    @EventHandler public void workDrag(InventoryDragEvent e) {
+        if (e.getView().getTopInventory().getHolder() instanceof Work) e.setCancelled(true);
+    }
+    @EventHandler public void workClose(InventoryCloseEvent e) {
+        if (e.getInventory().getHolder() instanceof Work w) takeBack((Player) e.getPlayer(), w);
+    }
+    void takeBack(Player p, Work w) {
+        if (w.finish != null) w.finish.run();
+        if (w.mode.equals("gacha")) return;
+        ItemStack it = w.inv.getItem(SLOT);
+        if (it == null) return;
+        w.inv.setItem(SLOT, null);
+        giveItem(p, it);
+    }
+    void enchant(Player p, Work w) {
+        ItemStack gear = w.inv.getItem(SLOT);
+        List<Magic> fit = MAGICS.stream().filter(m -> m.fits(gear.getType())).toList();
+        ItemStack found = null;
+        for (ItemStack it : p.getInventory().getStorageContents())
+            if (tag(it, "stone") != null) { found = it; break; }
+        if (found == null) { p.sendMessage("§c마법석이 없어요. 잡화 상인에게 살 수 있어요."); return; }
+        found.setAmount(found.getAmount() - 1);
+        Magic m = fit.get((int) (Math.random() * fit.size()));
+        double r = Math.random();
+        int level = Math.min(m.max, r < 0.65 ? 1 : r < 0.92 ? 2 : 3);
+        w.finish = () -> {
+            w.finish = null;
+            ItemStack target = w.inv.getItem(SLOT);
+            ItemMeta meta = target.getItemMeta();
+            meta.getPersistentDataContainer().set(key("magic"), PersistentDataType.STRING, m.id + ":" + level);
+            target.setItemMeta(meta);
+            redraw(target);
+            w.inv.setItem(BUTTON, button(Material.NETHER_STAR, "§d§l" + m.name + " " + ROMAN[level], m.how, "장비를 클릭하면 가져와요"));
+            p.playSound(p.getLocation(), level == 3 ? Sound.UI_TOAST_CHALLENGE_COMPLETE : Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1f, 1f);
+            if (level == 3) say("§d✦ " + p.getName() + "님이 " + m.name + " III 인챈트를 뽑았어요!");
+        };
+        roll(p, w, fit, 0);
+    }
+    void roll(Player p, Work w, List<Magic> fit, int step) { // 이름이 돌아가다가 점점 느려짐
+        if (w.finish == null) return;
+        if (step >= 18) { w.finish.run(); return; }
+        w.inv.setItem(BUTTON, button(Material.AMETHYST_SHARD, "§d" + fit.get(step % fit.size()).name, "두근두근..."));
+        p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1f, 0.6f + step * 0.07f);
+        getServer().getScheduler().runTaskLater(this, () -> roll(p, w, fit, step + 1), 2 + step * step / 40);
+    }
+
+    // ───────── 상인 보호 · 왼쪽 클릭으로도 열기 ─────────
+    boolean isNpc(Entity x) { return x.getPersistentDataContainer().has(key("npc"), PersistentDataType.STRING); }
+    void openNpc(Player p, String type) {
+        Bukkit.getScheduler().runTask(this, () -> {
+            switch (type) {
+                case "shop" -> openShop(p);
+                case "sell" -> openSellMenu(p);
+                case "upgrade", "gacha" -> openWork(p, type);
+                default -> { }
+            }
+        });
+    }
+    @EventHandler public void npcTransform(org.bukkit.event.entity.EntityTransformEvent e) { // 번개 맞아도 마녀가 안 됨
+        if (isNpc(e.getEntity())) e.setCancelled(true);
+    }
+    @EventHandler public void npcDamage(EntityDamageEvent e) {
+        if (isNpc(e.getEntity()) && e.getCause() == EntityDamageEvent.DamageCause.LIGHTNING) e.setCancelled(true);
+    }
+    @EventHandler public void npcLeftClick(io.papermc.paper.event.player.PrePlayerAttackEntityEvent e) {
+        if (!isNpc(e.getAttacked())) return;
+        Player p = e.getPlayer();
+        if (p.isOp() && p.getGameMode() == GameMode.CREATIVE) return;
+        e.setCancelled(true);
+        openNpc(p, e.getAttacked().getPersistentDataContainer().get(key("npc"), PersistentDataType.STRING));
+    }
+
     // ── 뽑기: 룰렛 연출 ──
     static class Menu implements InventoryHolder {
         Inventory inv;
@@ -1362,16 +1468,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         if (type == null) return;
         e.setCancelled(true);
         if (e.getHand() != EquipmentSlot.HAND) return;
-        Player p = e.getPlayer();
-        Bukkit.getScheduler().runTask(this, () -> {
-            switch (type) {
-                case "shop" -> openShop(p);
-                case "sell" -> openSellMenu(p);
-                case "upgrade" -> upgrade(p);
-                case "gacha" -> gacha(p);
-                default -> { }
-            }
-        });
+        openNpc(e.getPlayer(), type);
     }
 
     void brag(Player p) {
@@ -1418,8 +1515,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
                 return true;
             }
             case "brag" -> { brag(p); return true; }
-            case "upgrade" -> { upgrade(p); return true; }
-            case "gacha" -> { gacha(p); return true; }
+            case "upgrade" -> { openWork(p, "upgrade"); return true; }
+            case "gacha" -> { openWork(p, "gacha"); return true; }
             case "title" -> { titleMenu(p); return true; }
             case "send" -> {
                 Player to = args.length == 2 ? Bukkit.getPlayerExact(args[0]) : null;
