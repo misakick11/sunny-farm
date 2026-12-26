@@ -1804,8 +1804,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         s.inv.setItem(49, wallet(p));
         p.openInventory(s.inv);
     }
-    static final Map<Material, Integer> ORES = Map.of(Material.IRON_INGOT, 15, Material.GOLD_INGOT, 30,
-        Material.DIAMOND, 150, Material.EMERALD, 30);
+    static final Map<Material, Integer> ORES = Map.of(Material.IRON_INGOT, 30, Material.GOLD_INGOT, 60,
+        Material.DIAMOND, 300, Material.EMERALD, 60);
     void openFood(Player p) {
         Shop s = new Shop();
         s.inv = Bukkit.createInventory(s, 54, Component.text("음식 상점"));
