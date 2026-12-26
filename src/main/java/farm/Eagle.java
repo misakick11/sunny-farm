@@ -23,7 +23,6 @@ import org.joml.Vector3f;
 
 /** ???티켓 → 거대 독수리 보스 → 독수리의 알(20%) → 날아다니는 탈것 */
 class Eagle implements Listener {
-    static final double MAX_HP = 400;
     final SunnyFarm farm;
     Boss boss;
     final Map<UUID, Ride> rides = new HashMap<>();
@@ -116,6 +115,11 @@ class Eagle implements Listener {
         double angle;
         float yaw;
         boolean enraged;
+        double maxHp;
+        int combo; // 남은 연속 급강하
+        Player victim; // 낚아챈 사람
+        final List<Location> marks = new ArrayList<>(); // 번개가 떨어질 자리
+        final List<Entity> brood = new ArrayList<>(); // 새끼 독수리
     }
 
     void summon(Player p, ItemStack hand) {
@@ -131,6 +135,8 @@ class Eagle implements Listener {
         hand.setAmount(hand.getAmount() - 1);
 
         Boss b = new Boss();
+        long friends = w.getPlayers().stream().filter(x -> x != p && x.getLocation().distanceSquared(l) < 60 * 60).count();
+        double hpMax = Math.min(1000, 800 + 100 * friends);
         b.owner = p.getUniqueId();
         b.center = l.clone();
         b.pos = l.clone().add(0, 18, 0);
@@ -141,9 +147,10 @@ class Eagle implements Listener {
             s.setSilent(true);
             s.setPersistent(false);
             s.addScoreboardTag("eagle");
-            s.getAttribute(Attribute.MAX_HEALTH).setBaseValue(MAX_HP);
-            s.setHealth(MAX_HP);
+            s.getAttribute(Attribute.MAX_HEALTH).setBaseValue(hpMax);
+            s.setHealth(s.getAttribute(Attribute.MAX_HEALTH).getValue());
         });
+        b.maxHp = b.hitbox.getHealth();
         b.parts = spawnModel(b.pos);
         b.bar = Bukkit.createBossBar("§6§l하늘의 폭군 · 거대 독수리", BarColor.YELLOW, BarStyle.SEGMENTED_10);
         boss = b;
@@ -178,14 +185,14 @@ class Eagle implements Listener {
         }
         List<Player> near = fighters(b);
         b.alone = near.isEmpty() ? b.alone + 1 : 0;
-        if (b.alone > 200 || ++b.life > 6000) {
+        if (b.alone > 200 || ++b.life > 12000) {
             farm.say("§7거대 독수리가 날아가 버렸어요.");
             end();
             return;
         }
         for (Player p : new ArrayList<>(b.bar.getPlayers())) if (!near.contains(p)) b.bar.removePlayer(p);
         near.forEach(b.bar::addPlayer);
-        double hp = b.hitbox.getHealth() / MAX_HP;
+        double hp = b.hitbox.getHealth() / b.maxHp;
         b.bar.setProgress(Math.max(0, Math.min(1, hp)));
         if (!b.enraged && hp < 0.5) {
             b.enraged = true;
@@ -203,18 +210,7 @@ class Eagle implements Listener {
             case "circle" -> { // 머리 위를 빙빙 돎
                 b.angle += b.enraged ? 0.085 : 0.055;
                 move(b, b.center.clone().add(Math.cos(b.angle) * 10, 8, Math.sin(b.angle) * 10), 0.9);
-                if (b.t > (b.enraged ? 50 : 90) && target != null) {
-                    double r = Math.random();
-                    if (r < 0.5) {
-                        b.aim = target.getLocation();
-                        phase(b, "warn");
-                        w.playSound(b.pos, Sound.ENTITY_PHANTOM_SWOOP, 3f, 0.6f);
-                    } else if (r < 0.8) phase(b, "feather");
-                    else {
-                        phase(b, "gust");
-                        near.forEach(p -> p.sendMessage("§b독수리가 거센 바람을 일으키려 해요! 멀리 떨어지세요!"));
-                    }
-                }
+                if (b.t > (b.enraged ? 22 : 40) && target != null) attack(b, target, near);
             }
             case "warn" -> { // 빨간 표시가 뜬 자리로 곧 급강하
                 face(b, b.aim);
@@ -224,42 +220,48 @@ class Eagle implements Listener {
                         new Particle.DustOptions(Color.RED, 1.6f));
                 }
                 if (b.t % 5 == 0) w.playSound(b.aim, Sound.BLOCK_NOTE_BLOCK_PLING, 1f, 0.8f + b.t * 0.04f);
-                if (b.t > (b.enraged ? 18 : 28)) phase(b, "dive");
+                if (b.t > (b.enraged ? 14 : 22)) phase(b, "dive");
             }
             case "dive" -> {
                 flap = -0.7f;
-                move(b, b.aim.clone().add(0, 0.6, 0), b.enraged ? 1.6 : 1.2);
+                move(b, b.aim.clone().add(0, 0.6, 0), b.enraged ? 2.0 : 1.5);
                 if (b.pos.distanceSquared(b.aim.clone().add(0, 0.6, 0)) < 0.5 || b.t > 60) {
                     w.spawnParticle(Particle.EXPLOSION, b.pos, 4, 1.5, 0.3, 1.5);
                     w.playSound(b.pos, Sound.ENTITY_GENERIC_EXPLODE, 1f, 1.3f);
                     for (Player p : near)
-                        if (p.getLocation().distanceSquared(b.aim) < 11) {
-                            p.damage(b.enraged ? 14 : 10, b.hitbox);
+                        if (p.getLocation().distanceSquared(b.aim) < 13) {
+                            p.damage(b.enraged ? 20 : 15, b.hitbox);
                             p.setVelocity(p.getLocation().toVector().subtract(b.aim.toVector()).setY(0).add(new Vector(0.01, 0, 0))
                                 .normalize().multiply(1).setY(0.6));
                         }
-                    phase(b, "rest");
-                    near.forEach(p -> p.sendActionBar(Component.text("§a§l독수리가 땅에 박혔어요! 지금 공격!")));
+                    if (b.combo > 0 && target != null) { // 연속 급강하
+                        b.combo--;
+                        b.aim = target.getLocation();
+                        phase(b, "warn");
+                    } else {
+                        phase(b, "rest");
+                        near.forEach(p -> p.sendActionBar(Component.text("§a§l독수리가 땅에 박혔어요! 지금 공격!")));
+                    }
                 }
             }
             case "rest" -> { // 빈틈
                 flap = -0.45f;
                 if (b.t % 4 == 0) w.spawnParticle(Particle.CRIT, b.pos.clone().add(0, 2, 0), 8, 0.8, 0.2, 0.8, 0.05);
-                if (b.t > (b.enraged ? 50 : 70)) phase(b, "circle");
+                if (b.t > (b.enraged ? 32 : 45)) phase(b, "circle");
             }
             case "feather" -> { // 깃털 화살 난사
                 if (target != null) {
                     move(b, target.getLocation().add(7 * Math.cos(b.angle), 7, 7 * Math.sin(b.angle)), 0.7);
                     face(b, target.getLocation());
                 }
-                if (b.t > 20 && b.t % (b.enraged ? 7 : 12) == 0) {
+                if (b.t > 20 && b.t % (b.enraged ? 5 : 8) == 0) {
                     for (Player p : near) {
                         Location from = b.pos.clone().add(0, -1, 0);
                         Vector dir = p.getEyeLocation().toVector().subtract(from.toVector());
                         dir.setY(dir.getY() + dir.length() * 0.04);
                         Arrow arrow = w.spawnArrow(from, dir.normalize(), 1.5f, b.enraged ? 7f : 4f);
                         arrow.setShooter(b.hitbox);
-                        arrow.setDamage(b.enraged ? 3 : 2);
+                        arrow.setDamage(b.enraged ? 5 : 4);
                         arrow.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
                         arrow.addScoreboardTag("feather");
                         Bukkit.getScheduler().runTaskLater(farm, arrow::remove, 80L);
@@ -279,7 +281,7 @@ class Eagle implements Listener {
                         Vector away = p.getLocation().toVector().subtract(b.pos.toVector()).setY(0);
                         if (away.lengthSquared() > 14 * 14) continue;
                         if (away.lengthSquared() < 0.01) away.setX(1);
-                        p.damage(4, b.hitbox);
+                        p.damage(8, b.hitbox);
                         p.setVelocity(away.normalize().multiply(1.6).setY(0.8));
                     }
                 }
@@ -287,6 +289,53 @@ class Eagle implements Listener {
                     b.aim = target.getLocation();
                     phase(b, "warn");
                 }
+            }
+            case "grabwarn" -> { // 한 명을 노림
+                if (b.victim == null || !near.contains(b.victim)) { phase(b, "circle"); break; }
+                face(b, b.victim.getLocation());
+                w.spawnParticle(Particle.DUST, b.victim.getLocation().add(0, 2.6, 0), 6, 0.3, 0.2, 0.3,
+                    new Particle.DustOptions(Color.ORANGE, 1.8f));
+                if (b.t > (b.enraged ? 18 : 28)) phase(b, "grab");
+            }
+            case "grab" -> {
+                flap = -0.6f;
+                if (b.victim == null || !near.contains(b.victim)) { phase(b, "circle"); break; }
+                Location to = b.victim.getLocation().add(0, 1.5, 0);
+                move(b, to, b.enraged ? 1.3 : 1.0);
+                if (b.pos.distanceSquared(to) < 4) {
+                    b.victim.damage(5, b.hitbox);
+                    b.victim.sendMessage("§c§l독수리에게 낚아채였어요!");
+                    w.playSound(b.pos, Sound.ENTITY_PHANTOM_BITE, 2f, 0.6f);
+                    phase(b, "carry");
+                } else if (b.t > 45) phase(b, "rest"); // 빗나가면 빈틈
+            }
+            case "carry" -> { // 끌고 올라갔다가 떨어뜨림
+                if (b.victim == null || !near.contains(b.victim)) { phase(b, "circle"); break; }
+                b.victim.setVelocity(new Vector(0, 0.7, 0));
+                b.pos = b.victim.getLocation().add(0, 2.8, 0);
+                if (b.t > (b.enraged ? 30 : 24)) phase(b, "circle");
+            }
+            case "storm" -> { // 발밑에 표시 → 번개, 세 번
+                move(b, b.center.clone().add(0, 11, 0), 0.8);
+                flap = (float) Math.sin(b.t * 0.9) * 0.8f;
+                if (b.t % 32 == 1) {
+                    b.marks.clear();
+                    for (Player p : near) {
+                        b.marks.add(p.getLocation());
+                        for (int i = 0; i < (b.enraged ? 4 : 2); i++)
+                            b.marks.add(p.getLocation().add(Math.random() * 12 - 6, 0, Math.random() * 12 - 6));
+                    }
+                }
+                if (b.t % 32 < 24)
+                    for (Location m : b.marks)
+                        w.spawnParticle(Particle.DUST, m.clone().add(0, 0.2, 0), 8, 1.0, 0, 1.0,
+                            new Particle.DustOptions(Color.YELLOW, 1.5f));
+                if (b.t % 32 == 24)
+                    for (Location m : b.marks) {
+                        w.strikeLightningEffect(m);
+                        for (Player p : near) if (p.getLocation().distanceSquared(m) < 6) p.damage(11, b.hitbox);
+                    }
+                if (b.t > 96) phase(b, "circle");
             }
             default -> phase(b, "circle");
         }
@@ -297,27 +346,69 @@ class Eagle implements Listener {
         if (b.life % 2 == 0) pose(b.parts, model, 2.4f, flap);
     }
 
+    void attack(Boss b, Player target, List<Player> near) {
+        World w = b.pos.getWorld();
+        b.brood.removeIf(x -> !x.isValid());
+        double r = Math.random();
+        if (r < 0.25) {
+            b.combo = b.enraged ? 2 : 1;
+            b.aim = target.getLocation();
+            phase(b, "warn");
+            w.playSound(b.pos, Sound.ENTITY_PHANTOM_SWOOP, 3f, 0.6f);
+        } else if (r < 0.43) phase(b, "feather");
+        else if (r < 0.55) {
+            phase(b, "gust");
+            near.forEach(p -> p.sendMessage("§b독수리가 거센 바람을 일으키려 해요! 멀리 떨어지세요!"));
+        } else if (r < 0.72) {
+            b.victim = near.get((int) (Math.random() * near.size()));
+            phase(b, "grabwarn");
+            b.victim.sendMessage("§6§l독수리가 당신을 노려요! 계속 움직이세요!");
+            w.playSound(b.pos, Sound.ENTITY_ENDER_DRAGON_GROWL, 2f, 2f);
+        } else if (r < 0.9 || !b.brood.isEmpty()) {
+            phase(b, "storm");
+            near.forEach(p -> p.sendMessage("§e하늘이 번쩍여요! 노란 표시를 피하세요!"));
+        } else {
+            for (int i = 0; i < 3 + (b.enraged ? 2 : 0); i++)
+                b.brood.add(w.spawn(b.pos.clone().add(Math.random() * 6 - 3, 1, Math.random() * 6 - 3), Phantom.class, x -> {
+                    x.setSize(2);
+                    x.setShouldBurnInDay(false);
+                    x.setPersistent(false);
+                    x.customName(Component.text("§6새끼 독수리"));
+                    x.addScoreboardTag("eaglet");
+                    x.setTarget(target);
+                }));
+            near.forEach(p -> p.sendMessage("§c독수리가 새끼들을 불렀어요!"));
+            phase(b, "circle");
+        }
+    }
+
     void end() {
         Boss b = boss;
         if (b == null) return;
         boss = null;
         b.bar.removeAll();
+        b.brood.forEach(Entity::remove);
         for (ItemDisplay d : b.parts) d.remove();
         b.hitbox.remove();
     }
 
     boolean isBoss(Entity x) { return x.getScoreboardTags().contains("eagle"); }
 
-    @EventHandler public void protect(EntityDamageEvent e) { // 플레이어의 공격만 통함 (끼임·낙하 등 무시)
+    @EventHandler(priority = EventPriority.HIGH) public void protect(EntityDamageEvent e) { // 플레이어의 공격만 통함
         if (!isBoss(e.getEntity())) return;
         if (e instanceof EntityDamageByEntityEvent by) {
-            if (by.getDamager() instanceof Player) return;
-            if (by.getDamager() instanceof Projectile pr && pr.getShooter() instanceof Player) return;
+            boolean shot = by.getDamager() instanceof Projectile pr && pr.getShooter() instanceof Player;
+            if (shot || by.getDamager() instanceof Player) {
+                double open = boss != null && boss.phase.equals("rest") ? 1 : 0.5; // 땅에 박혔을 때만 온전히 들어감
+                e.setDamage(Math.min(e.getDamage(), 30) * open * (shot ? 0.6 : 1));
+                return;
+            }
         }
         if (e.getCause() != EntityDamageEvent.DamageCause.KILL) e.setCancelled(true);
     }
     @EventHandler public void split(SlimeSplitEvent e) { if (isBoss(e.getEntity())) e.setCancelled(true); }
     @EventHandler public void death(EntityDeathEvent e) {
+        if (e.getEntity().getScoreboardTags().contains("eaglet")) { e.getDrops().clear(); return; }
         if (boss == null || !isBoss(e.getEntity())) return;
         e.getDrops().clear();
         e.setDroppedExp(300);
