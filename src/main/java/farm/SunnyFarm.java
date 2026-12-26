@@ -190,6 +190,10 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             case FALL -> stat(p, "fall", 1);
             case DROWNING -> stat(p, "drown", 1);
             case VOID -> stat(p, "void", 1);
+            case CONTACT -> stat(p, "cactus", 1);
+            case STARVATION -> stat(p, "starve", 1);
+            case BLOCK_EXPLOSION, ENTITY_EXPLOSION -> stat(p, "boom", 1);
+            case FIRE, FIRE_TICK -> stat(p, "fire", 1);
             default -> { }
         }
         if (p.getOpenInventory().getTopInventory().getHolder() instanceof Work w) {
@@ -1190,6 +1194,34 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Title("titles30", "§b칭호 사냥꾼", "get", "titles", 30, "칭호 30개 모으기"),
         new Title("titles50", "§d§l칭호 박사", "get", "titles", 50, "칭호 50개 모으기"),
         new Title("titles70", "§6§l★ 칭호 마스터", "get", "titles", 70, "칭호 70개 모으기"),
+        new Title("cactus", "§2선인장 포옹", "hidden", "cactus", 1, "숨겨진 조건"),
+        new Title("starve", "§6배고픈 영혼", "hidden", "starve", 1, "숨겨진 조건"),
+        new Title("boom", "§c폭발은 예술", "hidden", "boom", 3, "숨겨진 조건"),
+        new Title("fire", "§c불타는 청춘", "hidden", "fire", 3, "숨겨진 조건"),
+        new Title("milk", "§f우유 중독", "hidden", "milk", 10, "숨겨진 조건"),
+        new Title("spider", "§5거미 눈 시식가", "hidden", "spider", 5, "숨겨진 조건"),
+        new Title("cookie", "§6쿠키 몬스터", "hidden", "cookie", 64, "숨겨진 조건"),
+        new Title("chorus", "§d순간이동 맛집", "hidden", "chorus", 10, "숨겨진 조건"),
+        new Title("sneak", "§8닌자", "hidden", "sneak", 1000, "숨겨진 조건"),
+        new Title("jump", "§b캥거루", "hidden", "jump", 5000, "숨겨진 조건"),
+        new Title("drop", "§7흘리고 다니는 사람", "hidden", "drop", 500, "숨겨진 조건"),
+        new Title("egg", "§e계란 투척범", "hidden", "egg", 50, "숨겨진 조건"),
+        new Title("snow", "§f눈싸움 대장", "hidden", "snowball", 100, "숨겨진 조건"),
+        new Title("king_gacha", "§5§l♛ 뽑기의 제왕", "top", "gacha", 30, "뽑기 횟수 서버 1등 (30 이상)"),
+        new Title("king_kill", "§c§l♛ 전장의 지배자", "top", "kill", 300, "몬스터 처치 서버 1등 (300 이상)"),
+        new Title("king_ore", "§8§l♛ 광산왕", "top", "ore", 300, "광석 채굴 서버 1등 (300 이상)"),
+        new Title("king_mole", "§e§l♛ 두더지 사냥왕", "top", "mole", 10, "황금 두더지 서버 1등 (10 이상)"),
+        new Title("king_gold", "§6§l♛ 황금의 주인", "top", "gold", 50, "황금 작물 서버 1등 (50 이상)"),
+        new Title("king_spent", "§d§l♛ 플렉스왕", "top", "spent", 50000, "쓴 돈 서버 1등 (50000 이상)"),
+        new Title("king_death", "§4§l♛ 죽음의 단골", "top", "death", 10, "죽은 횟수 서버 1등 (10 이상)"),
+        new Title("f_harvest", "§a§l★ 최초의 대농", "first", "harvest", 1000, "서버 최초 작물 1000번 수확"),
+        new Title("f_fish", "§b§l★ 최초의 선장", "first", "fish", 300, "서버 최초 물고기 300마리"),
+        new Title("f_up7", "§c§l★ 최초의 명장", "first", "maxup", 7, "서버 최초 +7 강화"),
+        new Title("f_kill", "§4§l★ 최초의 영웅", "first", "kill", 1000, "서버 최초 몬스터 1000마리"),
+        new Title("f_ore", "§7§l★ 최초의 광맥", "first", "ore", 1000, "서버 최초 광석 1000개"),
+        new Title("f_sold", "§e§l★ 최초의 상단주", "first", "sold", 100000, "서버 최초 누적 판매 100,000원"),
+        new Title("f_titles30", "§f§l★ 선두 주자", "first", "titles", 30, "서버 최초 칭호 30개"),
+        new Title("f_titles60", "§6§l★ 독주", "first", "titles", 60, "서버 최초 칭호 60개"),
         new Title("million", "§6§l★ 최초의 대부호", "first", "", 0, "서버 최초 소지금 300,000원"),
         new Title("wizard", "§b§l★ 마법의 선구자", "first", "", 0, "서버 최초 III 인챈트"),
         new Title("smith", "§d§l★ 전설의 대장장이", "first", "", 0, "서버 최초 +10 강화"),
@@ -1199,7 +1231,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     int stat(UUID u, String k) { return ranks.getInt(u + "." + k); }
     boolean owns(Player p, Title t) { return owns(p.getUniqueId(), t); }
     boolean owns(UUID u, Title t) {
-        if (!t.kind.equals("get") && !t.kind.equals("hidden")) return u.toString().equals(ranks.getString("unique." + t.id));
+        if (!t.kind.equals("get")) return u.toString().equals(ranks.getString("unique." + t.id));
         return ranks.getBoolean(u + ".got." + t.id);
     }
     int titleCount(UUID u) { return (int) TITLES.stream().filter(t -> owns(u, t)).count(); }
@@ -1214,14 +1246,15 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         UUID u = p.getUniqueId();
         ranks.set(u + ".name", p.getName());
         for (Title t : TITLES) {
-            if (t.kind.equals("first") || owns(p, t)) continue;
+            if ((t.kind.equals("first") && t.stat.isEmpty()) || owns(p, t)) continue;
+            if ((t.kind.equals("first") || t.kind.equals("hidden")) && ranks.getString("unique." + t.id) != null) continue; // 이미 주인 있음
             if ((t.stat.equals("titles") ? titleCount(u) : stat(u, t.stat)) < t.need) continue;
-            if (t.kind.equals("get") || t.kind.equals("hidden")) {
+            if (t.kind.equals("get")) {
                 ranks.set(u + ".got." + t.id, true);
                 celebrate(p, t);
                 continue;
             }
-            String old = ranks.getString("unique." + t.id);
+            String old = ranks.getString("unique." + t.id); // first·hidden 은 여기서 항상 null
             if (old != null && stat(u, t.stat) <= stat(UUID.fromString(old), t.stat)) continue; // 더 높아야 뺏음
             ranks.set("unique." + t.id, u.toString());
             celebrate(p, t);
@@ -1266,9 +1299,10 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             ItemMeta meta = it.getItemMeta();
             boolean secret = t.kind.equals("hidden") && !owns(p, t);
             meta.displayName(Component.text(secret ? "§8§l???" : t.name));
-            String holder = t.kind.equals("get") || t.kind.equals("hidden") ? null : ranks.getString("unique." + t.id);
+            String holder = t.kind.equals("get") ? null : ranks.getString("unique." + t.id);
             List<Component> lore = new ArrayList<>(List.of(Component.text("§7" + t.how)));
             if (holder != null) lore.add(Component.text("§7현재 주인: " + ranks.getString(holder + ".name")));
+            else if (t.kind.equals("hidden")) lore.add(Component.text("§8최초 발견자 한 명만 가질 수 있어요"));
             meta.lore(lore);
             it.setItemMeta(meta);
             menu.inv.setItem(i - page * 45, it);
@@ -1471,7 +1505,28 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         if (e.getEntity() instanceof Monster && e.getEntity().getKiller() != null) stat(e.getEntity().getKiller(), "kill", 1);
     }
     @EventHandler(ignoreCancelled = true) public void eat(PlayerItemConsumeEvent e) {
-        if (e.getItem().getType() == Material.ROTTEN_FLESH) stat(e.getPlayer(), "rotten", 1);
+        String k = switch (e.getItem().getType()) {
+            case ROTTEN_FLESH -> "rotten";
+            case MILK_BUCKET -> "milk";
+            case SPIDER_EYE -> "spider";
+            case COOKIE -> "cookie";
+            case CHORUS_FRUIT -> "chorus";
+            default -> null;
+        };
+        if (k != null) stat(e.getPlayer(), k, 1);
+    }
+    void bump(Player p, String k) { // 자주 일어나는 일은 10번마다만 확인·저장
+        int v = stat(p.getUniqueId(), k) + 1;
+        ranks.set(p.getUniqueId() + "." + k, v);
+        if (v % 10 == 0) check(p);
+    }
+    @EventHandler public void sneakCount(PlayerToggleSneakEvent e) { if (e.isSneaking()) bump(e.getPlayer(), "sneak"); }
+    @EventHandler(ignoreCancelled = true) public void jumpCount(com.destroystokyo.paper.event.player.PlayerJumpEvent e) { bump(e.getPlayer(), "jump"); }
+    @EventHandler(ignoreCancelled = true) public void dropCount(PlayerDropItemEvent e) { bump(e.getPlayer(), "drop"); }
+    @EventHandler(ignoreCancelled = true) public void throwCount(ProjectileLaunchEvent e) {
+        if (!(e.getEntity().getShooter() instanceof Player p)) return;
+        if (e.getEntity() instanceof Egg) bump(p, "egg");
+        if (e.getEntity() instanceof Snowball) bump(p, "snowball");
     }
     @EventHandler(ignoreCancelled = true) public void sleepCount(PlayerBedEnterEvent e) {
         if (e.getBedEnterResult() == PlayerBedEnterEvent.BedEnterResult.OK) stat(e.getPlayer(), "sleep", 1);
