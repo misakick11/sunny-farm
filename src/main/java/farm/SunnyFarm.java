@@ -883,6 +883,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             switch (type) {
                 case "shop" -> openShop(p);
                 case "sell" -> openSellMenu(p);
+                case "crop", "fish" -> openSell(p, type);
                 case "upgrade", "gacha" -> openWork(p, type);
                 default -> { }
             }
@@ -1608,7 +1609,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             icon.setItemMeta(meta);
             s.inv.setItem(i, icon);
         }
-        s.inv.setItem(45, button(Material.ARROW, "§f뒤로"));
+        s.inv.setItem(45, button(Material.ARROW, "§f닫기"));
         s.inv.setItem(49, wallet(p));
         s.inv.setItem(53, button(Material.EMERALD, "§a일반 등급 모두 팔기", "특별한 건 남겨둬요"));
     }
@@ -1649,13 +1650,14 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
 
     // ───────── 상인 NPC · 상점 가판대 ─────────
-    static final Map<String, String> NPCS = Map.of("shop", "§a§l잡화 상인", "sell", "§e§l수매 상인",
+    static final Map<String, String> NPCS = Map.of("shop", "§a§l잡화 상인", "sell", "§e§l수매 상인", "crop", "§a§l작물 상인", "fish", "§b§l생선 상인",
         "upgrade", "§c§l대장장이", "gacha", "§d§l뽑기 상인");
     void npc(Location at, String type) {
         at.getWorld().spawn(at, Villager.class, v -> {
             v.customName(Component.text(NPCS.get(type)));
             v.setCustomNameVisible(true);
-            v.setProfession(type.equals("shop") ? Villager.Profession.FARMER : type.equals("sell") ? Villager.Profession.FISHERMAN
+            v.setProfession(type.equals("shop") ? Villager.Profession.FARMER : type.equals("sell") ? Villager.Profession.LIBRARIAN
+                : type.equals("crop") ? Villager.Profession.BUTCHER : type.equals("fish") ? Villager.Profession.FISHERMAN
                 : type.equals("upgrade") ? Villager.Profession.WEAPONSMITH : Villager.Profession.CLERIC);
             v.setAI(false);
             v.setInvulnerable(true);
@@ -1675,7 +1677,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             Location at = p.getLocation().getBlock().getLocation().add(0.5, 0, 0.5);
             at.setYaw(p.getLocation().getYaw());
             npc(at, type);
-        } else p.sendMessage("§c사용법: /npc shop | sell | upgrade | gacha | remove");
+        } else p.sendMessage("§c사용법: /npc shop | crop | fish | upgrade | gacha | remove");
     }
     void stall(Player p) { // 서 있는 곳에, 바라보는 쪽이 손님 쪽인 7x3 가판대
         BlockFace front = p.getFacing();
@@ -1705,9 +1707,9 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             data.setHanging(true);
             lamp.setBlockData(data);
         }
-        String[] types = {"shop", "sell", "upgrade", "gacha"};
-        for (int i = 0; i < 4; i++) {
-            Location l = at.apply(i * 2 - 3, 0).getLocation().add(0.5, 0, 0.5);
+        String[] types = {"shop", "crop", "fish", "upgrade", "gacha"};
+        for (int i = 0; i < types.length; i++) {
+            Location l = at.apply(i - 2, 0).getLocation().add(0.5, 0, 0.5);
             l.setDirection(new org.bukkit.util.Vector(fx, 0, fz));
             npc(l, types[i]);
         }
@@ -1787,7 +1789,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         int slot = e.getRawSlot();
         if (slot < 0 || slot >= 54) return;
         if (!s.mode.equals("buy")) {
-            if (slot == 45) { Bukkit.getScheduler().runTask(this, () -> openSellMenu(p)); return; }
+            if (slot == 45) { Bukkit.getScheduler().runTask(this, () -> p.closeInventory()); return; }
             ItemStack[] bag = p.getInventory().getStorageContents();
             int gain = 0;
             for (int i = 0; i < bag.length; i++) {
