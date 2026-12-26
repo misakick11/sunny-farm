@@ -96,6 +96,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
 
     @Override public void onEnable() {
         getDataFolder().mkdirs();
+        getServer().setSpawnRadius(0); // 바닐라 스폰 보호는 OP 아닌 사람의 우클릭까지 막아서 끔 (/protect 가 대신함)
         graveFile = new File(getDataFolder(), "graves.yml");
         graves = YamlConfiguration.loadConfiguration(graveFile);
         moneyFile = new File(getDataFolder(), "money.yml");
@@ -220,7 +221,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
     void openGrave(Player p, Block b) {
         String k = id(b);
-        if (!p.getUniqueId().toString().equals(graves.getString(k + ".owner")) && !p.isOp()) {
+        if (!p.getUniqueId().toString().equals(graves.getString(k + ".owner"))
+                && !(p.isOp() && p.getGameMode() == GameMode.CREATIVE)) {
             p.sendMessage("§c다른 사람의 상자예요.");
             return;
         }
