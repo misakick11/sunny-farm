@@ -173,14 +173,14 @@ class Eagle implements Listener {
 
     void bossTick(Boss b) {
         if (!b.hitbox.isValid()) { // 청크가 내려갔거나 명령으로 지워짐
-            end(true);
+            end();
             return;
         }
         List<Player> near = fighters(b);
         b.alone = near.isEmpty() ? b.alone + 1 : 0;
         if (b.alone > 200 || ++b.life > 6000) {
             farm.say("§7거대 독수리가 날아가 버렸어요.");
-            end(true);
+            end();
             return;
         }
         for (Player p : new ArrayList<>(b.bar.getPlayers())) if (!near.contains(p)) b.bar.removePlayer(p);
@@ -297,18 +297,13 @@ class Eagle implements Listener {
         if (b.life % 2 == 0) pose(b.parts, model, 2.4f, flap);
     }
 
-    void end(boolean refund) {
+    void end() {
         Boss b = boss;
         if (b == null) return;
         boss = null;
         b.bar.removeAll();
         for (ItemDisplay d : b.parts) d.remove();
         b.hitbox.remove();
-        Player owner = Bukkit.getPlayer(b.owner);
-        if (refund && owner != null) {
-            farm.giveItem(owner, ticket());
-            owner.sendMessage("§e티켓을 돌려받았어요.");
-        }
     }
 
     boolean isBoss(Entity x) { return x.getScoreboardTags().contains("eagle"); }
@@ -333,7 +328,7 @@ class Eagle implements Listener {
         b.pos.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, b.pos, 150, 1.5, 1, 1.5, 0.4);
         b.pos.getWorld().playSound(b.pos, Sound.UI_TOAST_CHALLENGE_COMPLETE, 2f, 1f);
         farm.say("§6§l🦅 거대 독수리를 쓰러뜨렸어요!" + (killer != null ? " 마지막 일격: " + killer.getName() : ""));
-        end(false);
+        end();
         if (get != null) {
             farm.giveItem(get, egg());
             get.sendMessage("§a독수리의 알을 얻었어요! 우클릭하면 20% 확률로 독수리를 얻어요.");
@@ -409,6 +404,6 @@ class Eagle implements Listener {
 
     void shutdown() {
         new ArrayList<>(rides.keySet()).forEach(this::land);
-        end(true);
+        end();
     }
 }
