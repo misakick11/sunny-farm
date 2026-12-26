@@ -196,12 +196,6 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             case FIRE, FIRE_TICK -> stat(p, "fire", 1);
             default -> { }
         }
-        if (p.getOpenInventory().getTopInventory().getHolder() instanceof Trade t) {
-            for (ItemStack it : cancelTrade(t, p)) {
-                if (p.getInventory().addItem(it.clone()).isEmpty()) e.getDrops().add(it);
-                else p.getWorld().dropItemNaturally(p.getLocation(), it);
-            }
-        }
         if (p.getOpenInventory().getTopInventory().getHolder() instanceof Work w) {
             if (w.finish != null) w.finish.run();
             ItemStack held = w.mode.equals("gacha") ? null : w.inv.getItem(SLOT);
@@ -396,7 +390,6 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             drop.setVelocity(new org.bukkit.util.Vector((Math.random() - 0.5) * 0.15, 0.3, (Math.random() - 0.5) * 0.15));
             if (gold) {
                 stat(p, "gold", 1);
-                say("§6✦ " + p.getName() + "님이 황금 " + c.name + "을(를) 수확했어요!");
             }
         }
         // 수확 모션: 팔 휘두르기 + 작물이 쏙 뽑히며 사라짐
@@ -583,11 +576,14 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     // ───────── 이벤트: 운석 · 현상수배 · 두더지 · 보물 낚시 ─────────
 
     void say(String msg) { Bukkit.broadcast(Component.text(msg)); }
+    void near(Location l, String msg) { // 주변 20칸 안에 있는 사람에게만
+        for (Player p : l.getWorld().getPlayers())
+            if (p.getLocation().distanceSquared(l) <= 400) p.sendMessage(msg);
+    }
     void reward(Player p, int amount) { money(p, money(p) + amount); p.sendMessage("§a+" + amount + "원"); }
     @Override public void onDisable() {
         for (Player p : getServer().getOnlinePlayers()) {
             if (p.getOpenInventory().getTopInventory().getHolder() instanceof Work w) takeBack(p, w);
-            if (p.getOpenInventory().getTopInventory().getHolder() instanceof Trade t) cancelTrade(t, null);
         }
         new ArrayList<>(pending.values()).forEach(Runnable::run);
         pending.clear();
@@ -598,7 +594,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             e.getDrops().clear();
             reward(dead.getKiller(), 300);
             stat(dead.getKiller(), "mole", 1);
-            say("§e" + dead.getKiller().getName() + "님이 황금 두더지를 잡았어요!");
+            near(dead.getLocation(), "§e" + dead.getKiller().getName() + "님이 황금 두더지를 잡았어요!");
         }
     }
     // 예전에 소환된 밭 도둑 대장이 남아 있으면 불러올 때 제거
@@ -618,7 +614,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             x.setPersistent(false);
         });
         getServer().getScheduler().runTaskLater(this, () -> { if (r.isValid()) r.remove(); }, 400L);
-        say("§e황금 두더지가 나타났다! 20초 안에 잡으면 300원!");
+        near(l, "§e황금 두더지가 나타났다! 20초 안에 잡으면 300원!");
     }
     @EventHandler(ignoreCancelled = true) public void fishing(PlayerFishEvent e) {
         if (e.getState() != PlayerFishEvent.State.CAUGHT_FISH) return;
@@ -937,156 +933,6 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         if (!e.isGliding() || !(e.getEntity() instanceof Player p)) return;
         e.setCancelled(true);
         p.sendActionBar(Component.text("§c이 서버에서는 겉날개를 쓸 수 없어요."));
-    }
-
-    // ── 거래: 물건은 거래 창이 맡아 두고, 둘 다 수락해야 바뀜 (모든 이동은 코드가 직접 처리) ──
-    static class Trade implements InventoryHolder {
-        Inventory inv;
-        Player[] who = new Player[2];
-        int[] cash = new int[2];
-        boolean[] ok = new boolean[2];
-        boolean done;
-        public Inventory getInventory() { return inv; }
-    }
-    final Map<UUID, UUID> asked = new HashMap<>(); // 요청받은 사람 → 요청한 사람
-    final Map<UUID, Long> askedAt = new HashMap<>();
-
-    boolean trading(Player p) { return p.getOpenInventory().getTopInventory().getHolder() instanceof Trade; }
-    void askTrade(Player from, Player to) {
-        if (to == null || to == from) { from.sendMessage("§c사용법: /거래 닉네임  (또는 웅크리고 상대를 우클릭)"); return; }
-        if (!from.getWorld().equals(to.getWorld()) || from.getLocation().distanceSquared(to.getLocation()) > 100) {
-            from.sendMessage("§c상대 가까이(10칸 안)에서 해주세요.");
-            return;
-        }
-        if (trading(from) || trading(to)) { from.sendMessage("§c이미 거래 중이에요."); return; }
-        if (to.getUniqueId().equals(asked.get(from.getUniqueId())) && System.currentTimeMillis() - askedAt.get(from.getUniqueId()) < 30000) {
-            asked.remove(from.getUniqueId());
-            openTrade(to, from);
-            return;
-        }
-        asked.put(to.getUniqueId(), from.getUniqueId());
-        askedAt.put(to.getUniqueId(), System.currentTimeMillis());
-        from.sendMessage("§a" + to.getName() + "님에게 거래를 요청했어요.");
-        to.sendMessage("§e" + from.getName() + "님이 거래를 요청했어요. 30초 안에 §f/거래 " + from.getName() + " §e또는 웅크리고 우클릭하면 수락해요.");
-    }
-    void openTrade(Player a, Player b) {
-        Trade t = new Trade();
-        t.who[0] = a;
-        t.who[1] = b;
-        t.inv = Bukkit.createInventory(t, 54, Component.text("거래: " + a.getName() + " ↔ " + b.getName()));
-        for (int row = 0; row < 5; row++) t.inv.setItem(row * 9 + 4, button(Material.BLACK_STAINED_GLASS_PANE, " "));
-        t.inv.setItem(49, button(Material.PAPER, "§e거래 방법", "가방의 아이템을 누르면 올라가요", "올린 아이템을 누르면 돌려받아요", "왼쪽 " + a.getName() + " · 오른쪽 " + b.getName()));
-        drawTrade(t);
-        a.openInventory(t.inv);
-        b.openInventory(t.inv);
-    }
-    void drawTrade(Trade t) {
-        for (int i = 0; i < 2; i++) {
-            int base = i == 0 ? 45 : 50;
-            t.inv.setItem(base, button(Material.GOLD_NUGGET, "§6돈 +100원", t.who[i].getName() + " 전용"));
-            t.inv.setItem(base + 1, button(Material.GOLD_INGOT, "§6돈 +1000원", t.who[i].getName() + " 전용"));
-            t.inv.setItem(base + 2, button(Material.BARRIER, "§c돈 0원으로", t.who[i].getName() + " 전용"));
-            t.inv.setItem(base + 3, button(t.ok[i] ? Material.LIME_CONCRETE : Material.RED_CONCRETE,
-                t.ok[i] ? "§a§l수락함" : "§c§l수락하기", t.who[i].getName() + "이(가) 주는 돈: " + t.cash[i] + "원"));
-        }
-    }
-    boolean offerSlot(int side, int slot) { return slot >= 0 && slot < 45 && (side == 0 ? slot % 9 < 4 : slot % 9 > 4); }
-
-    @EventHandler public void tradeClick(InventoryClickEvent e) {
-        if (!(e.getView().getTopInventory().getHolder() instanceof Trade t)) return;
-        e.setCancelled(true);
-        if (t.done) return;
-        Player p = (Player) e.getWhoClicked();
-        int side = p.equals(t.who[0]) ? 0 : 1;
-        int slot = e.getRawSlot();
-        if (slot >= 54) {
-            ItemStack it = e.getCurrentItem();
-            if (it == null || it.getType().isAir()) return;
-            for (int i = 0; i < 45; i++) {
-                if (!offerSlot(side, i) || t.inv.getItem(i) != null) continue;
-                t.inv.setItem(i, it.clone());
-                e.getClickedInventory().setItem(e.getSlot(), null);
-                changed(t);
-                return;
-            }
-            return;
-        }
-        if (offerSlot(side, slot)) {
-            ItemStack it = t.inv.getItem(slot);
-            if (it == null) return;
-            if (p.getInventory().firstEmpty() < 0) { p.sendMessage("§c인벤토리가 가득 찼어요."); return; }
-            t.inv.setItem(slot, null);
-            p.getInventory().addItem(it);
-            changed(t);
-            return;
-        }
-        int button = slot - (side == 0 ? 45 : 50);
-        if (button < 0 || button > 3) return;
-        if (button == 3) {
-            t.ok[side] = !t.ok[side];
-            drawTrade(t);
-            if (t.ok[0] && t.ok[1]) completeTrade(t);
-            return;
-        }
-        t.cash[side] = button == 2 ? 0 : Math.min(money(p), t.cash[side] + (button == 0 ? 100 : 1000));
-        changed(t);
-    }
-    void changed(Trade t) { // 내용이 바뀌면 수락을 다시 받아야 함
-        t.ok[0] = t.ok[1] = false;
-        drawTrade(t);
-    }
-    void completeTrade(Trade t) {
-        Player a = t.who[0], b = t.who[1];
-        if (money(a) < t.cash[0] || money(b) < t.cash[1]) {
-            a.sendMessage("§c돈이 부족해서 거래할 수 없어요.");
-            b.sendMessage("§c돈이 부족해서 거래할 수 없어요.");
-            t.cash[0] = t.cash[1] = 0;
-            changed(t);
-            return;
-        }
-        t.done = true;
-        for (int i = 0; i < 45; i++) {
-            ItemStack it = t.inv.getItem(i);
-            if (it == null || i % 9 == 4) continue;
-            t.inv.setItem(i, null);
-            giveItem(i % 9 < 4 ? b : a, it);
-        }
-        money(a, money(a) - t.cash[0] + t.cash[1]);
-        money(b, money(b) - t.cash[1] + t.cash[0]);
-        for (Player p : t.who) {
-            p.sendMessage("§a거래가 끝났어요!");
-            p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.2f);
-            Bukkit.getScheduler().runTask(this, () -> p.closeInventory());
-        }
-    }
-    List<ItemStack> cancelTrade(Trade t, Player dying) { // 올린 물건은 각자에게 돌려줌
-        List<ItemStack> back = new ArrayList<>();
-        if (t.done) return back;
-        t.done = true;
-        for (int i = 0; i < 45; i++) {
-            ItemStack it = t.inv.getItem(i);
-            if (it == null || i % 9 == 4) continue;
-            t.inv.setItem(i, null);
-            Player owner = t.who[i % 9 < 4 ? 0 : 1];
-            if (owner.equals(dying)) back.add(it); else giveItem(owner, it);
-        }
-        for (Player p : t.who) {
-            p.sendMessage("§e거래가 취소됐어요.");
-            if (isEnabled() && !p.equals(dying)) Bukkit.getScheduler().runTask(this, () -> {
-                if (p.getOpenInventory().getTopInventory().getHolder() == t) p.closeInventory();
-            });
-        }
-        return back;
-    }
-    @EventHandler public void tradeClose(InventoryCloseEvent e) {
-        if (e.getInventory().getHolder() instanceof Trade t) cancelTrade(t, null);
-    }
-    @EventHandler public void tradeDrag(InventoryDragEvent e) {
-        if (e.getView().getTopInventory().getHolder() instanceof Trade) e.setCancelled(true);
-    }
-    @EventHandler public void tradeTouch(PlayerInteractEntityEvent e) {
-        if (e.getHand() == EquipmentSlot.HAND && e.getRightClicked() instanceof Player other && e.getPlayer().isSneaking())
-            askTrade(e.getPlayer(), other);
     }
 
     // ── 뽑기: 룰렛 연출 ──
@@ -2155,7 +2001,6 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             return true;
         }
         switch (cmd.getName()) {
-            case "trade" -> { askTrade(p, args.length == 1 ? Bukkit.getPlayerExact(args[0]) : null); return true; }
             case "npc" -> { npcCommand(p, args); return true; }
             case "portal" -> { portalCommand(p, args); return true; }
             case "reset" -> { resetCommand(p, args); return true; }

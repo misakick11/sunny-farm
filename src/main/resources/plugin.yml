@@ -16,7 +16,6 @@ commands:
   gacha: { aliases: [뽑기] }
   title: { aliases: [칭호] }
   send: { aliases: [송금] }
-  trade: { aliases: [거래] }
   shop: { aliases: [상점] }
   money: { aliases: [돈] }
   rank: { aliases: [랭킹] }
