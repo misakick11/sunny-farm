@@ -821,7 +821,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         if (money(p) == 0) stat(p, "broke", 1);
         return true;
     }
-    static final int[] UP_CHANCE = {90, 80, 70, 55, 45, 35, 25, 18, 12, 7}; // +1 ~ +10 성공 확률(%)
+    static final int[] UP_CHANCE = {100, 95, 90, 80, 70, 60, 50, 35, 25, 15}; // +1 ~ +10 성공 확률(%)
     boolean upgradable(ItemStack it) {
         return it != null && it.getType().name().matches(".*_(SWORD|AXE|PICKAXE|SHOVEL|HELMET|CHESTPLATE|LEGGINGS|BOOTS)");
     }
@@ -842,8 +842,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             if (level + 1 >= 8) say("§6⚒ " + p.getName() + "님이 +" + (level + 1) + " 강화에 성공했어요!");
         } else {
             stat(p, "upfail", 1);
-            if (level >= 6 && Math.random() < 0.5) {
-                stat(p, "updrop", 1); // +6부터: 실패의 절반은 한 단계 하락
+            if (level >= 8 && Math.random() < 0.5) {
+                stat(p, "updrop", 1); // +8 이상에서만: 실패의 절반은 한 단계 하락 (+7까지는 안 떨어짐)
                 ItemMeta meta = it.getItemMeta();
                 meta.getPersistentDataContainer().set(key("up"), PersistentDataType.INTEGER, level - 1);
                 it.setItemMeta(meta);
@@ -893,7 +893,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             w.inv.setItem(BUTTON, it == null ? button(Material.ANVIL, "§7장비를 올려주세요", "아래 가방에서 장비를 클릭하세요")
                 : up(it) >= 10 ? button(Material.ANVIL, "§6최고 단계예요")
                 : button(Material.ANVIL, "§a§l강화하기 +" + up(it) + " → +" + (up(it) + 1), "비용 " + 1500 * (up(it) + 1) + "원",
-                    "성공 확률 " + UP_CHANCE[up(it)] + "%", up(it) >= 6 ? "§c실패 시 50% 확률로 +" + (up(it) - 1) + " 하락 (안 깨짐)" : "실패해도 단계 유지, 안 깨져요"));
+                    "성공 확률 " + UP_CHANCE[up(it)] + "%", up(it) >= 8 ? "§c실패 시 50% 확률로 +" + (up(it) - 1) + " 하락 (안 깨짐)" : "실패해도 단계 유지, 안 깨져요"));
             return;
         }
         if (it == null) {
@@ -1876,7 +1876,10 @@ public class SunnyFarm extends JavaPlugin implements Listener {
 
     static class Shop implements InventoryHolder {
         Inventory inv;
-        String mode = "buy"; // buy, crop, fish
+        String mode = "buy"; // buy, qty(개수 고르기), crop, fish
+        ItemStack item; // qty 창: 살 물건, 묶음 값, 개수, 돌아갈 상점
+        int price, qty;
+        Shop from;
         final Map<Integer, ItemStack> goods = new HashMap<>();
         final Map<Integer, Integer> cost = new HashMap<>();
         public Inventory getInventory() { return inv; }
@@ -1914,8 +1917,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         s.inv.setItem(49, wallet(p));
         p.openInventory(s.inv);
     }
-    static final Map<Material, Integer> ORES = Map.of(Material.IRON_INGOT, 30, Material.GOLD_INGOT, 60,
-        Material.DIAMOND, 300, Material.EMERALD, 60);
+    static final Map<Material, Integer> ORES = Map.of(Material.IRON_INGOT, 45, Material.GOLD_INGOT, 90,
+        Material.DIAMOND, 450, Material.EMERALD, 90);
     void openFood(Player p) {
         Shop s = new Shop();
         s.inv = Bukkit.createInventory(s, 54, Component.text("음식 상점"));
@@ -2165,6 +2168,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         Player p = (Player) e.getWhoClicked();
         int slot = e.getRawSlot();
         if (slot < 0 || slot >= 54) return;
+        if (s.mode.equals("qty")) { qtyClick(p, s, slot); return; }
         if (!s.mode.equals("buy")) {
             if (slot == 45) { Bukkit.getScheduler().runTask(this, () -> p.closeInventory()); return; }
             ItemStack[] bag = p.getInventory().getStorageContents();
@@ -2186,11 +2190,54 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         }
         ItemStack item = s.goods.get(slot);
         if (item == null) return;
-        int price = s.cost.get(slot);
-        if (p.getInventory().firstEmpty() < 0) { p.sendMessage("§c인벤토리가 가득 찼어요."); return; }
-        if (!pay(p, price)) return;
-        p.getInventory().addItem(item.clone());
-        s.inv.setItem(49, wallet(p));
+        Shop q = new Shop();
+        q.mode = "qty";
+        q.item = item;
+        q.price = s.cost.get(slot);
+        q.qty = 1;
+        q.from = s;
+        q.inv = Bukkit.createInventory(q, 27, Component.text("몇 개 살까요?"));
+        drawQty(p, q);
+        Bukkit.getScheduler().runTask(this, () -> p.openInventory(q.inv));
+    }
+    void drawQty(Player p, Shop q) {
+        ItemStack show = q.item.clone();
+        show.setAmount(Math.max(1, Math.min(show.getMaxStackSize(), q.item.getAmount() * q.qty)));
+        q.inv.setItem(4, wallet(p));
+        q.inv.setItem(10, button(Material.RED_CONCRETE, "§c-10"));
+        q.inv.setItem(11, button(Material.PINK_CONCRETE, "§c-1"));
+        q.inv.setItem(13, show);
+        q.inv.setItem(15, button(Material.LIME_CONCRETE, "§a+1"));
+        q.inv.setItem(16, button(Material.GREEN_CONCRETE, "§a+10"));
+        q.inv.setItem(18, button(Material.ARROW, "§f상점으로 돌아가기"));
+        q.inv.setItem(22, button(Material.EMERALD_BLOCK, "§a§l구매하기", "개수 " + q.qty + (q.item.getAmount() > 1 ? "묶음 (" + q.item.getAmount() * q.qty + "개)" : "개"),
+            "합계 " + q.price * q.qty + "원"));
+        q.inv.setItem(26, button(Material.HOPPER, "§e최대로 (64)"));
+    }
+    void qtyClick(Player p, Shop q, int slot) {
+        if (slot == 18) {
+            q.from.inv.setItem(49, wallet(p));
+            Bukkit.getScheduler().runTask(this, () -> p.openInventory(q.from.inv));
+            return;
+        }
+        if (slot == 22) {
+            if (p.getInventory().firstEmpty() < 0) { p.sendMessage("§c인벤토리가 가득 찼어요."); return; }
+            if (!pay(p, q.price * q.qty)) return;
+            for (int left = q.item.getAmount() * q.qty; left > 0; ) {
+                ItemStack give = q.item.clone();
+                give.setAmount(Math.min(left, give.getMaxStackSize()));
+                left -= give.getAmount();
+                giveItem(p, give);
+            }
+            p.sendMessage("§a구매 완료! (-" + q.price * q.qty + "원)");
+            p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1.2f);
+            drawQty(p, q);
+            return;
+        }
+        int add = slot == 10 ? -10 : slot == 11 ? -1 : slot == 15 ? 1 : slot == 16 ? 10 : slot == 26 ? 64 : 0;
+        if (add == 0) return;
+        q.qty = q.qty == 1 && add == 10 ? 10 : Math.max(1, Math.min(64, q.qty + add)); // 1에서 +10 하면 10
+        drawQty(p, q);
     }
     @EventHandler public void shopDrag(InventoryDragEvent e) {
         if (e.getView().getTopInventory().getHolder() instanceof Shop) e.setCancelled(true);
