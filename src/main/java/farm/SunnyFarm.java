@@ -309,7 +309,12 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         Player p = e.getPlayer();
         ItemStack hand = p.getInventory().getItemInMainHand();
         if (b != null && graves.contains(id(b))) { e.setCancelled(true); openGrave(p, b); return; }
-        if (b != null && b.getType() == Material.LODESTONE) { e.setCancelled(true); openWork(p, "enchant"); return; }
+        if (b != null && b.getType() == Material.LODESTONE) {
+            e.setCancelled(true);
+            if (safe(b)) openWork(p, "enchant"); // 광장·인챈트방처럼 보호된 곳의 제단만 작동
+            else p.sendMessage("§c마법 제단은 광장(또는 인챈트방)에서만 쓸 수 있어요.");
+            return;
+        }
         if (tag(hand, "can") != null) {
             e.setCancelled(true);
             useCan(p, hand, b);
@@ -1712,7 +1717,6 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         sellSlot(s, 11, orb(), 800);
         sellSlot(s, 12, scroll(), 500);
         sellSlot(s, 18, stone(), 3000);
-        sellSlot(s, 19, new ItemStack(Material.LODESTONE), 2000);
         s.inv.setItem(49, wallet(p));
         p.openInventory(s.inv);
     }
