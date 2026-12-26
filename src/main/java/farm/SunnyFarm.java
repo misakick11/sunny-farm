@@ -103,6 +103,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         getServer().getPluginManager().registerEvents(this, this);
         Bukkit.removeRecipe(NamespacedKey.minecraft("jukebox"));
         getServer().getWorlds().forEach(w -> w.getEntities().forEach(this::removeOldBoss));
+        setupRooms();
         getServer().getScheduler().runTaskTimer(this, this::tick, 100L, 100L);
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(this::refresh), 10L, 10L);
     }
@@ -678,6 +679,18 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.4f);
             return;
         }
+        openScroll(p);
+    }
+    void openScroll(Player p) {
+        Menu menu = new Menu();
+        menu.mode = "scroll";
+        menu.inv = Bukkit.createInventory(menu, 27, Component.text("어디로 귀환할까요?"));
+        menu.inv.setItem(11, button(Material.BELL, "§a광장으로"));
+        boolean bed = p.getRespawnLocation() != null;
+        menu.inv.setItem(15, button(Material.RED_BED, bed ? "§b내 침대로" : "§8내 침대 없음", bed ? "마지막으로 잔 곳" : "침대에서 자면 갈 수 있어요"));
+        p.openInventory(menu.inv);
+    }
+    void travel(Player p, boolean toPlaza) { // 3초 가만히 있으면 귀환서 1장 사용
         if (!returning.add(p.getUniqueId())) return;
         Location start = p.getLocation();
         p.sendMessage("§d3초 뒤 귀환해요. 움직이지 마세요!");
@@ -688,11 +701,12 @@ public class SunnyFarm extends JavaPlugin implements Listener {
                 p.sendMessage("§c움직여서 취소됐어요.");
                 return;
             }
+            Location to = toPlaza ? destination("plaza") : p.getRespawnLocation();
+            if (to == null) { p.sendMessage("§c침대를 찾을 수 없어요."); return; }
             ItemStack now = p.getInventory().getItemInMainHand();
             if (!"scroll".equals(tag(now, "use"))) return;
             now.setAmount(now.getAmount() - 1);
-            Location home = p.getRespawnLocation(); // 침대, 없으면 시작 지점
-            p.teleport(home != null ? home : getServer().getWorlds().get(0).getSpawnLocation().add(0.5, 0, 0.5));
+            p.teleport(to);
         }, 60L);
     }
 
@@ -1136,6 +1150,11 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         e.setCancelled(true);
         Player p = (Player) e.getWhoClicked();
         int slot = e.getRawSlot();
+        if (menu.mode.equals("scroll")) {
+            if (slot == 11 || (slot == 15 && p.getRespawnLocation() != null))
+                Bukkit.getScheduler().runTask(this, () -> { p.closeInventory(); travel(p, slot == 11); });
+            return;
+        }
         if (menu.mode.equals("main") || menu.mode.equals("sell")) { mainClick(p, menu.mode, slot); return; }
         if (!menu.mode.equals("titles") || slot < 0 || slot >= TITLES.size() || !owns(p, TITLES.get(slot))) return;
         ranks.set(p.getUniqueId() + ".title", TITLES.get(slot).id);
@@ -1192,6 +1211,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
 
     // ───────── 보호 구역: OP 말고는 부수기 · 설치 · 폭발 · 불 · 물 모두 차단 ─────────
     boolean safe(Block b) {
+        if (b.getWorld().getName().equals(ROOMS) || portalAt(b, 1) != null) return true;
         for (String area : getConfig().getStringList("protect")) {
             String[] v = area.split(",");
             if (b.getWorld().getName().equals(v[0]) && Math.abs(b.getX() - Integer.parseInt(v[1])) <= Integer.parseInt(v[3])
@@ -1341,6 +1361,162 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             e.setCancelled(true);
             e.getPlayer().sendActionBar(Component.text("§cTNT는 사용할 수 없어요"));
         }
+    }
+
+    // ───────── 별도 공간(공허 세계)과 포탈 ─────────
+    static final String ROOMS = "sunny_rooms";
+    static final Map<String, String> PLACES = Map.of("plaza", "광장", "shop", "상점", "enchant", "인챈트방",
+        "fishing", "낚시터", "wild", "야생");
+    static final Map<String, String> ALIAS = Map.of("광장", "plaza", "상점", "shop", "인챈트", "enchant", "인챈트방", "enchant",
+        "낚시", "fishing", "낚시터", "fishing", "야생", "wild");
+    static final Map<String, Integer> ROOM_X = Map.of("shop", 0, "enchant", 300, "fishing", 600);
+    final Map<UUID, Long> portalCooldown = new HashMap<>();
+
+    void setupRooms() {
+        World w = new WorldCreator(ROOMS).generator(new org.bukkit.generator.ChunkGenerator() {}).createWorld();
+        w.setGameRule(GameRule.DO_MOB_SPAWNING, false);
+        w.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
+        w.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
+        w.setTime(6000);
+        ROOM_X.forEach((name, x) -> buildRoom(w, name, x));
+    }
+    void buildRoom(World w, String name, int cx) { // 처음 한 번만 만듦
+        if (!w.getBlockAt(cx, 99, 0).getType().isAir()) return;
+        int r = 14;
+        for (int x = -r; x <= r; x++)
+            for (int z = -r; z <= r; z++) {
+                boolean edge = Math.max(Math.abs(x), Math.abs(z)) == r;
+                Material floor = edge ? Material.STONE_BRICKS : name.equals("enchant") ? Material.DEEPSLATE_TILES
+                    : name.equals("shop") ? Material.SPRUCE_PLANKS : Material.GRASS_BLOCK;
+                for (int y = 95; y < 99; y++) w.getBlockAt(cx + x, y, z).setType(Material.STONE, false);
+                w.getBlockAt(cx + x, 99, z).setType(floor, false);
+                if (edge) w.getBlockAt(cx + x, 100, z).setType(Material.OAK_FENCE);
+                if (name.equals("fishing") && Math.abs(x) <= 8 && z >= -2 && z <= 11)
+                    for (int y = 96; y <= 99; y++) w.getBlockAt(cx + x, y, z).setType(Material.WATER, false);
+            }
+        for (int x = -r + 1; x <= r - 1; x += r - 1)
+            for (int z = -r + 1; z <= r - 1; z += r - 1)
+                if (x != 0 || z != 0) w.getBlockAt(cx + x, 100, z).setType(Material.LANTERN);
+        if (name.equals("enchant")) w.getBlockAt(cx, 100, 5).setType(Material.LODESTONE);
+    }
+    String place(Location l) { return l.getWorld().getName() + "," + l.getX() + "," + l.getY() + "," + l.getZ() + "," + l.getYaw(); }
+    Location destination(String name) {
+        String saved = getConfig().getString("arrive." + name);
+        if (saved != null) {
+            String[] v = saved.split(",");
+            World w = Bukkit.getWorld(v[0]);
+            if (w != null) return new Location(w, Double.parseDouble(v[1]), Double.parseDouble(v[2]), Double.parseDouble(v[3]), Float.parseFloat(v[4]), 0);
+        }
+        if (ROOM_X.containsKey(name)) return new Location(Bukkit.getWorld(ROOMS), ROOM_X.get(name) + 0.5, 100, -8.5, 0, 0);
+        World main = getServer().getWorlds().get(0);
+        if (name.equals("wild")) {
+            Location l = new Location(main, -316.5, 65, 1265.5);
+            if (!l.getBlock().isPassable() || !l.getBlock().getRelative(BlockFace.UP).isPassable())
+                l.setY(main.getHighestBlockYAt(-317, 1265) + 1);
+            return l;
+        }
+        return main.getSpawnLocation().add(0.5, 0, 0.5);
+    }
+    // 저장 형식: 목적지;세계;x1;y1;z1;x2;y2;z2
+    String portalAt(Block b, int margin) {
+        for (String line : getConfig().getStringList("portals")) {
+            String[] v = line.split(";");
+            if (b.getWorld().getName().equals(v[1])
+                    && b.getX() >= Integer.parseInt(v[2]) - margin && b.getX() <= Integer.parseInt(v[5]) + margin
+                    && b.getY() >= Integer.parseInt(v[3]) - margin && b.getY() <= Integer.parseInt(v[6]) + margin
+                    && b.getZ() >= Integer.parseInt(v[4]) - margin && b.getZ() <= Integer.parseInt(v[7]) + margin) return line;
+        }
+        return null;
+    }
+    void makePortal(Player p, String dest) { // 3칸 앞에, 바라보는 방향을 막는 문 모양
+        BlockFace front = p.getFacing();
+        int sx = -front.getModZ(), sz = front.getModX();
+        Block c = p.getLocation().getBlock().getRelative(front, 3);
+        for (int a = -2; a <= 2; a++)
+            for (int y = -1; y <= 3; y++) {
+                Block b = c.getRelative(sx * a, y, sz * a);
+                if (b.getState() instanceof org.bukkit.block.TileState || portalAt(b, 0) != null) {
+                    p.sendMessage("§c이 자리에 상자, 밭, 다른 포탈이 있어요.");
+                    return;
+                }
+            }
+        Block one = c.getRelative(-sx, 0, -sz), two = c.getRelative(sx, 2, sz);
+        List<String> portals = new ArrayList<>(getConfig().getStringList("portals"));
+        portals.add(dest + ";" + c.getWorld().getName() + ";" + Math.min(one.getX(), two.getX()) + ";" + one.getY() + ";"
+            + Math.min(one.getZ(), two.getZ()) + ";" + Math.max(one.getX(), two.getX()) + ";" + two.getY() + ";" + Math.max(one.getZ(), two.getZ()));
+        getConfig().set("portals", portals); // 블록을 놓기 전에 저장해야 포탈 블록이 유지됨
+        saveConfig();
+        var inside = (org.bukkit.block.data.Orientable) Material.NETHER_PORTAL.createBlockData();
+        inside.setAxis(sx != 0 ? Axis.X : Axis.Z);
+        for (int a = -2; a <= 2; a++)
+            for (int y = -1; y <= 3; y++) {
+                Block b = c.getRelative(sx * a, y, sz * a);
+                if (Math.abs(a) == 2 || y == -1 || y == 3) b.setType(Material.CRYING_OBSIDIAN, false);
+                else b.setBlockData(inside, false);
+            }
+        Block sign = c.getRelative(0, 4, 0);
+        sign.getWorld().spawn(sign.getLocation().add(0.5, 0.3, 0.5), TextDisplay.class, t -> {
+            t.text(Component.text("§e§l" + PLACES.get(dest)));
+            t.setBillboard(Display.Billboard.CENTER);
+            t.addScoreboardTag("portal_sign");
+        });
+        p.sendMessage("§a" + PLACES.get(dest) + " 포탈을 만들었어요.");
+    }
+    void removePortal(Player p) {
+        String found = portalAt(p.getLocation().getBlock(), 5);
+        if (found == null) { p.sendMessage("§c5칸 안에 포탈이 없어요."); return; }
+        String[] v = found.split(";");
+        List<String> portals = new ArrayList<>(getConfig().getStringList("portals"));
+        portals.remove(found);
+        getConfig().set("portals", portals);
+        saveConfig();
+        World w = p.getWorld();
+        for (int x = Integer.parseInt(v[2]); x <= Integer.parseInt(v[5]); x++)
+            for (int y = Integer.parseInt(v[3]); y <= Integer.parseInt(v[6]); y++)
+                for (int z = Integer.parseInt(v[4]); z <= Integer.parseInt(v[7]); z++) w.getBlockAt(x, y, z).setType(Material.AIR, false);
+        p.getNearbyEntities(8, 8, 8).stream().filter(x -> x.getScoreboardTags().contains("portal_sign")).forEach(Entity::remove);
+        p.sendMessage("§e포탈을 지웠어요. 남은 틀은 직접 치워주세요.");
+    }
+    void portalCommand(Player p, String[] args) {
+        String action = args.length > 0 ? args[0] : "";
+        String name = args.length > 1 ? ALIAS.getOrDefault(args[1], args[1]) : "";
+        if (action.equals("remove")) removePortal(p);
+        else if (!PLACES.containsKey(name))
+            p.sendMessage("§c사용법: /portal make|go|arrive 이름(shop, enchant, fishing, wild, plaza)  ·  /portal remove");
+        else if (action.equals("make")) makePortal(p, name);
+        else if (action.equals("go")) p.teleport(destination(name));
+        else if (action.equals("arrive")) {
+            getConfig().set("arrive." + name, place(p.getLocation()));
+            saveConfig();
+            p.sendMessage("§a여기를 " + PLACES.get(name) + " 도착 지점으로 정했어요.");
+        }
+    }
+    @EventHandler public void walkPortal(PlayerMoveEvent e) {
+        if (!e.hasChangedBlock()) return;
+        Player p = e.getPlayer();
+        if (p.getWorld().getName().equals(ROOMS) && e.getTo().getY() < 60) { // 섬 밖으로 떨어지면 광장으로
+            p.setFallDistance(0);
+            Bukkit.getScheduler().runTask(this, () -> p.teleport(destination("plaza")));
+            return;
+        }
+        String found = portalAt(e.getTo().getBlock(), 0);
+        if (found == null || portalCooldown.getOrDefault(p.getUniqueId(), 0L) > System.currentTimeMillis()) return;
+        portalCooldown.put(p.getUniqueId(), System.currentTimeMillis() + 2000);
+        String dest = found.split(";")[0];
+        Bukkit.getScheduler().runTask(this, () -> {
+            p.teleport(destination(dest));
+            p.playSound(p.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 1f, 1f);
+            p.sendActionBar(Component.text("§e" + PLACES.get(dest)));
+        });
+    }
+    @EventHandler public void portalPhysics(BlockPhysicsEvent e) {
+        if (e.getBlock().getType() == Material.NETHER_PORTAL && portalAt(e.getBlock(), 0) != null) e.setCancelled(true);
+    }
+    @EventHandler public void noVanillaPortal(PlayerPortalEvent e) {
+        if (portalAt(e.getFrom().getBlock(), 1) != null) e.setCancelled(true);
+    }
+    @EventHandler public void noEntityPortal(EntityPortalEvent e) {
+        if (portalAt(e.getFrom().getBlock(), 1) != null) e.setCancelled(true);
     }
 
     // ───────── 돈 · 상점 ─────────
@@ -1575,6 +1751,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         }
         switch (cmd.getName()) {
             case "npc" -> { npcCommand(p, args); return true; }
+            case "portal" -> { portalCommand(p, args); return true; }
             case "reset" -> { resetCommand(p, args); return true; }
             case "stall" -> { stall(p); return true; }
             case "menu" -> { openMain(p); return true; }
