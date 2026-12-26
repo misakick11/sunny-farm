@@ -116,6 +116,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         Bukkit.removeRecipe(NamespacedKey.minecraft("jukebox"));
         getServer().getWorlds().forEach(w -> w.getEntities().forEach(this::removeOldBoss));
         setupRooms();
+        eagle = new Eagle(this);
+        getServer().getPluginManager().registerEvents(eagle, this);
         getServer().getScheduler().runTaskTimer(this, this::tick, 100L, 100L);
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(this::refresh), 10L, 10L);
     }
@@ -643,7 +645,9 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             if (p.getLocation().distanceSquared(l) <= 400) p.sendMessage(msg);
     }
     void reward(Player p, int amount) { money(p, money(p) + amount); p.sendMessage("§a+" + amount + "원"); }
+    Eagle eagle;
     @Override public void onDisable() {
+        if (eagle != null) eagle.shutdown();
         for (Player p : getServer().getOnlinePlayers()) {
             if (p.getOpenInventory().getTopInventory().getHolder() instanceof Work w) takeBack(p, w);
         }
@@ -1324,6 +1328,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Title("f_titles30", "§f§l★ 선두 주자", "first", "titles", 30, "서버 최초 칭호 30개"),
         new Title("f_titles60", "§6§l★ 독주", "first", "titles", 60, "서버 최초 칭호 60개"),
         new Title("ender", "§x§8§a§2§b§f§f§l⚔§x§9§f§2§e§e§d§l §x§b§5§3§2§d§a§l드§x§c§a§3§5§c§8§l래§x§d§f§3§8§b§6§l곤§x§f§4§3§b§a§3§l §x§f§f§4§9§9§1§l슬§x§f§f§6§1§7§e§l레§x§f§f§7§9§6§b§l이§x§f§f§9§1§5§8§l어§x§f§f§a§9§4§6§l §x§f§f§c§1§3§3§l⚔", "special", "", 0, "엔더 드래곤을 쓰러뜨린 자"),
+        new Title("eagle_hunter", "§6독수리 사냥꾼", "get", "eaglekill", 1, "거대 독수리 쓰러뜨리기"),
+        new Title("eagle_rider", "§e§l하늘의 주인", "get", "eagle", 1, "독수리 탈것 얻기"),
         new Title("million", "§6§l★ 최초의 대부호", "first", "", 0, "서버 최초 소지금 300,000원"),
         new Title("wizard", "§b§l★ 마법의 선구자", "first", "", 0, "서버 최초 III 인챈트"),
         new Title("smith", "§d§l★ 전설의 대장장이", "first", "", 0, "서버 최초 +10 강화"),
@@ -1904,6 +1910,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         sellSlot(s, 12, scroll(), 250);
         sellSlot(s, 18, stone(), 3000);
         sellSlot(s, 19, keeper(), 50000);
+        sellSlot(s, 20, eagle.ticket(), 30000);
         s.inv.setItem(49, wallet(p));
         p.openInventory(s.inv);
     }
@@ -2121,6 +2128,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         }
         switch (cmd.getName()) {
             case "grant" -> { grant(p, args); return true; }
+            case "eagle" -> { eagle.command(p); return true; }
             case "npc" -> { npcCommand(p, args); return true; }
             case "portal" -> { portalCommand(p, args); return true; }
             case "reset" -> { resetCommand(p, args); return true; }
