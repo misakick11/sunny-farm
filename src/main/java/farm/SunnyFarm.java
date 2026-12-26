@@ -634,7 +634,10 @@ public class SunnyFarm extends JavaPlugin implements Listener {
 
     // ───────── 이벤트: 운석 · 현상수배 · 두더지 · 보물 낚시 ─────────
 
-    void say(String msg) { Bukkit.broadcast(Component.text(msg)); }
+    Component colored(String text) { // 그라데이션(§x) 색까지 표시
+        return net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacySection().deserialize(text);
+    }
+    void say(String msg) { Bukkit.broadcast(colored(msg)); }
     void near(Location l, String msg) { // 주변 20칸 안에 있는 사람에게만
         for (Player p : l.getWorld().getPlayers())
             if (p.getLocation().distanceSquared(l) <= 400) p.sendMessage(msg);
@@ -674,6 +677,18 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         });
         getServer().getScheduler().runTaskLater(this, () -> { if (r.isValid()) r.remove(); }, 400L);
         near(l, "§e황금 두더지가 나타났다! 20초 안에 잡으면 300원!");
+    }
+    @EventHandler(ignoreCancelled = true) public void fastBite(PlayerFishEvent e) { // 낚시터에서는 입질이 빠름
+        if (e.getState() != PlayerFishEvent.State.FISHING) return;
+        FishHook hook = e.getHook();
+        Location l = hook.getLocation();
+        if (!l.getWorld().getName().equals(ROOMS) || Math.abs(l.getX() - ROOM_X.get("fishing")) > 50) return;
+        ItemStack rod = e.getPlayer().getInventory().getItemInMainHand();
+        if (rod.getType() != Material.FISHING_ROD) rod = e.getPlayer().getInventory().getItemInOffHand();
+        int lure = Math.min(3, rod.getEnchantmentLevel(Enchantment.LURE));
+        hook.setApplyLure(false); // 대기 시간이 짧을 때 바닐라 미끼를 그대로 쓰면 입질이 안 올 수 있어 직접 계산
+        hook.setMinWaitTime(40 - 10 * lure);
+        hook.setMaxWaitTime(240 - 50 * lure);
     }
     @EventHandler(ignoreCancelled = true) public void fishing(PlayerFishEvent e) {
         if (e.getState() != PlayerFishEvent.State.CAUGHT_FISH) return;
@@ -1082,16 +1097,15 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             goods(15, 0, "음반 - Pigstep", Material.MUSIC_DISC_PIGSTEP, 1),
             cash(60, 0, 2000),
             // 희귀 26%
-            item(45, 1, "마법석 2개", many(stone(), 2)),
-            item(40, 1, "인벤 보호권", keeper()),
+            item(65, 1, "마법석 2개", many(stone(), 2)),
             goods(35, 1, "다이아몬드 8개", Material.DIAMOND, 8),
             goods(30, 1, "황금 사과 6개", Material.GOLDEN_APPLE, 6),
             goods(30, 1, "불사의 토템", Material.TOTEM_OF_UNDYING, 1),
             goods(25, 1, "경험치 병 32개", Material.EXPERIENCE_BOTTLE, 32),
             goods(20, 1, "엔더 진주 16개", Material.ENDER_PEARL, 16),
-            cash(35, 1, 7000),
+            cash(55, 1, 7000),
             // 영웅 10%
-            item(14, 2, "인벤 보호권 3개", many(keeper(), 3)),
+            item(14, 2, "인벤 보호권", keeper()),
             item(12, 2, "마법석 6개", many(stone(), 6)),
             item(10, 2, "강태공의 낚싯대", legendRod()),
             item(10, 2, "+3 다이아 곡괭이", gear(Material.DIAMOND_PICKAXE, "§b대박 곡괭이", 3)),
@@ -1309,6 +1323,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Title("f_sold", "§e§l★ 최초의 상단주", "first", "sold", 100000, "서버 최초 누적 판매 100,000원"),
         new Title("f_titles30", "§f§l★ 선두 주자", "first", "titles", 30, "서버 최초 칭호 30개"),
         new Title("f_titles60", "§6§l★ 독주", "first", "titles", 60, "서버 최초 칭호 60개"),
+        new Title("ender", "§x§8§a§2§b§f§f§l⚔§x§9§f§2§e§e§d§l §x§b§5§3§2§d§a§l드§x§c§a§3§5§c§8§l래§x§d§f§3§8§b§6§l곤§x§f§4§3§b§a§3§l §x§f§f§4§9§9§1§l슬§x§f§f§6§1§7§e§l레§x§f§f§7§9§6§b§l이§x§f§f§9§1§5§8§l어§x§f§f§a§9§4§6§l §x§f§f§c§1§3§3§l⚔", "special", "", 0, "엔더 드래곤을 쓰러뜨린 자"),
         new Title("million", "§6§l★ 최초의 대부호", "first", "", 0, "서버 최초 소지금 300,000원"),
         new Title("wizard", "§b§l★ 마법의 선구자", "first", "", 0, "서버 최초 III 인챈트"),
         new Title("smith", "§d§l★ 전설의 대장장이", "first", "", 0, "서버 최초 +10 강화"),
@@ -1318,7 +1333,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     int stat(UUID u, String k) { return ranks.getInt(u + "." + k); }
     boolean owns(Player p, Title t) { return owns(p.getUniqueId(), t); }
     boolean owns(UUID u, Title t) {
-        if (!t.kind.equals("get")) return u.toString().equals(ranks.getString("unique." + t.id));
+        if (!t.kind.equals("get") && !t.kind.equals("special")) return u.toString().equals(ranks.getString("unique." + t.id));
         return ranks.getBoolean(u + ".got." + t.id);
     }
     int titleCount(UUID u) { return (int) TITLES.stream().filter(t -> owns(u, t)).count(); }
@@ -1333,7 +1348,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         UUID u = p.getUniqueId();
         ranks.set(u + ".name", p.getName());
         for (Title t : TITLES) {
-            if ((t.kind.equals("first") && t.stat.isEmpty()) || owns(p, t)) continue;
+            if (t.kind.equals("special") || (t.kind.equals("first") && t.stat.isEmpty()) || owns(p, t)) continue;
             if ((t.kind.equals("first") || t.kind.equals("hidden")) && ranks.getString("unique." + t.id) != null) continue; // 이미 주인 있음
             if ((t.stat.equals("titles") ? titleCount(u) : stat(u, t.stat)) < t.need) continue;
             if (t.kind.equals("get")) {
@@ -1360,7 +1375,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         TITLES.stream().filter(t -> t.id.equals(id)).forEach(t -> celebrate(p, t));
     }
     void celebrate(Player p, Title t) {
-        say("§e" + p.getName() + "님이 " + (t.kind.equals("hidden") ? "§d§l히든 §e" : "") + "칭호 " + t.name + " §e획득!");
+        say("§e" + p.getName() + "님이 " + (t.kind.equals("hidden") || t.kind.equals("special") ? "§d§l히든 §e" : "") + "칭호 " + t.name + " §e획득!");
         p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
         if (!t.kind.equals("get")) firework(p.getLocation(), t.kind.equals("hidden") ? 2 : 3);
     }
@@ -1368,8 +1383,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         String id = ranks.getString(p.getUniqueId() + ".title", "");
         String prefix = TITLES.stream().filter(t -> t.id.equals(id) && owns(p, t))
             .map(t -> t.name + " §f").findFirst().orElse("");
-        p.displayName(Component.text(prefix + p.getName()));
-        p.playerListName(Component.text(prefix + p.getName()));
+        p.displayName(colored(prefix + p.getName()));
+        p.playerListName(colored(prefix + p.getName()));
     }
     void titleMenu(Player p, int page) {
         Menu menu = new Menu();
@@ -1384,10 +1399,10 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             Title t = TITLES.get(i);
             ItemStack it = new ItemStack(owns(p, t) ? Material.NAME_TAG : Material.GRAY_DYE);
             ItemMeta meta = it.getItemMeta();
-            boolean secret = t.kind.equals("hidden") && !owns(p, t);
-            meta.displayName(Component.text(secret ? "§8§l???" : t.name));
-            String holder = t.kind.equals("get") ? null : ranks.getString("unique." + t.id);
-            List<Component> lore = new ArrayList<>(List.of(Component.text("§7" + t.how)));
+            boolean secret = (t.kind.equals("hidden") || t.kind.equals("special")) && !owns(p, t);
+            meta.displayName(colored(secret ? "§8§l???" : t.name));
+            String holder = t.kind.equals("get") || t.kind.equals("special") ? null : ranks.getString("unique." + t.id);
+            List<Component> lore = new ArrayList<>(List.of(Component.text("§7" + (secret && t.kind.equals("special") ? "숨겨진 조건" : t.how))));
             if (holder != null) lore.add(Component.text("§7현재 주인: " + ranks.getString(holder + ".name")));
             else if (t.kind.equals("hidden")) lore.add(Component.text("§8최초 발견자 한 명만 가질 수 있어요"));
             meta.lore(lore);
@@ -1888,7 +1903,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         sellSlot(s, 11, orb(), 800);
         sellSlot(s, 12, scroll(), 250);
         sellSlot(s, 18, stone(), 3000);
-        sellSlot(s, 19, keeper(), 3000);
+        sellSlot(s, 19, keeper(), 50000);
         s.inv.setItem(49, wallet(p));
         p.openInventory(s.inv);
     }
@@ -2052,6 +2067,26 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         openNpc(e.getPlayer(), type);
     }
 
+    void grant(Player p, String[] args) { // /칭호지급 닉네임 [회수]
+        Player to = args.length > 0 ? Bukkit.getPlayerExact(args[0]) : null;
+        if (to == null) { p.sendMessage("§c사용법: /칭호지급 닉네임  (접속 중인 사람, 뒤에 '회수'를 붙이면 뺏어요)"); return; }
+        Title t = TITLES.stream().filter(x -> x.id.equals("ender")).findFirst().orElseThrow();
+        String path = to.getUniqueId() + ".got." + t.id;
+        if (args.length > 1 && args[1].equals("회수")) {
+            ranks.set(path, null);
+            p.sendMessage("§e칭호를 회수했어요.");
+        } else if (owns(to, t)) {
+            p.sendMessage("§e이미 가지고 있어요.");
+            return;
+        } else {
+            ranks.set(path, true);
+            ranks.set(to.getUniqueId() + ".title", t.id); // 바로 장착
+            celebrate(to, t);
+        }
+        ranks.set(to.getUniqueId() + ".name", to.getName());
+        saveRanks();
+        applyTitle(to);
+    }
     void brag(Player p) {
         ItemStack it = p.getInventory().getItemInMainHand();
         if (it.getType().isAir()) { p.sendMessage("§c자랑할 아이템을 손에 들어주세요."); return; }
@@ -2085,6 +2120,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             return true;
         }
         switch (cmd.getName()) {
+            case "grant" -> { grant(p, args); return true; }
             case "npc" -> { npcCommand(p, args); return true; }
             case "portal" -> { portalCommand(p, args); return true; }
             case "reset" -> { resetCommand(p, args); return true; }
