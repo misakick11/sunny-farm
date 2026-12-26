@@ -1284,12 +1284,12 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             if (next != menu.page && next >= 0 && next * 45 < TITLES.size()) titleMenu(p, next);
             return;
         }
-        slot += menu.page * 45;
-        if (slot >= TITLES.size() || !owns(p, TITLES.get(slot))) return;
-        ranks.set(p.getUniqueId() + ".title", TITLES.get(slot).id);
+        int index = menu.page * 45 + slot;
+        if (index >= TITLES.size() || !owns(p, TITLES.get(index))) return;
+        ranks.set(p.getUniqueId() + ".title", TITLES.get(index).id);
         saveRanks();
         applyTitle(p);
-        p.sendMessage("§a칭호 장착: " + TITLES.get(slot).name);
+        p.sendMessage("§a칭호 장착: " + TITLES.get(index).name);
     }
     @EventHandler public void menuDrag(InventoryDragEvent e) {
         if (e.getView().getTopInventory().getHolder() instanceof Menu) e.setCancelled(true);
