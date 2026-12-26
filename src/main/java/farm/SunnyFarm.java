@@ -34,12 +34,12 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     // id, 이름, 씨앗값, 판매가, 단계당 성장 시간(초)
     record Crop(String id, String name, int seed, int price, int seconds) {}
     static final List<Crop> CROPS = List.of(
-        new Crop("strawberry", "딸기", 20, 45, 180),
-        new Crop("tomato", "토마토", 35, 80, 270),
-        new Crop("corn", "옥수수", 50, 120, 360),
-        new Crop("eggplant", "가지", 80, 200, 540),
-        new Crop("grape", "포도", 120, 320, 720),
-        new Crop("pineapple", "파인애플", 200, 560, 1080));
+        new Crop("strawberry", "딸기", 40, 70, 180),
+        new Crop("tomato", "토마토", 40, 85, 270),
+        new Crop("corn", "옥수수", 40, 100, 360),
+        new Crop("eggplant", "가지", 40, 130, 540),
+        new Crop("grape", "포도", 40, 160, 720),
+        new Crop("pineapple", "파인애플", 40, 220, 1080));
 
     // id, 이름, 대상(이름 끝, 쉼표 구분), 최대 레벨, 설명
     record Magic(String id, String name, String target, int max, String how) {
@@ -399,6 +399,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         getServer().getScheduler().runTaskLater(this, d::remove, 6L);
         int replant = lv(hand, "replant");
         if (replant > 0 && Math.random() < 0.25 * replant) plant(soil, c);
+        stat(p, "h_" + c.id(), 1);
         stat(p, "harvest", 1);
         if (Math.random() < 0.02) mole(soil.getLocation().add(0.5, 1, 0.5));
     }
@@ -474,12 +475,13 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         Objective o = boards.get(p.getUniqueId());
         if (o == null) {
             Scoreboard board = Bukkit.getScoreboardManager().getNewScoreboard();
-            o = board.registerNewObjective("farm", Criteria.DUMMY, Component.text("§a§l써니팜"));
+            o = board.registerNewObjective("farm", Criteria.DUMMY, Component.text("§6§l칭호 레이스"));
             o.setDisplaySlot(DisplaySlot.SIDEBAR);
             boards.put(p.getUniqueId(), o);
             p.setScoreboard(board);
         }
         o.getScore("§6소지금(원)").setScore(money(p));
+        o.getScore("§d모은 칭호").setScore(titleCount(p.getUniqueId()));
     }
 
     // ── 강화 표시: 이름 옆 +N, 설명에 능력치와 특수 인챈트 ──
@@ -648,6 +650,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         if (r > 0.9 || fish.id.equals("goldkoi"))
             say("§6🎣 " + p.getName() + "님이 " + fish.name + " " + size + "cm를 낚았어요!");
         ranks.set(p.getUniqueId() + ".size", Math.max(stat(p.getUniqueId(), "size"), size));
+        stat(p, "f_" + fish.id, 1);
+        if (r > 0.9) stat(p, "big", 1);
         stat(p, "fish", 1);
         if (size <= 12) stat(p, "tiny", 1);
         if (fish.id.equals("goldkoi")) first(p, "dragon");
@@ -658,7 +662,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             return it.getItemMeta().getPersistentDataContainer().getOrDefault(key("price"), PersistentDataType.INTEGER, 0) * it.getAmount();
         Crop c = crop(tag(it, "crop"));
         if (c == null) return 0;
-        return c.price * it.getAmount() * (tag(it, "gold") != null ? 3 : 1) * (c == special() ? 2 : 1);
+        int base = c.price * it.getAmount() * (tag(it, "gold") != null ? 3 : 1);
+        return c == special() ? base * 3 / 2 : base;
     }
     ItemStack orb() { return make(Material.PAPER, "§a경험치 구슬 (우클릭)", "xp_orb", "use", "orb"); }
     ItemStack scroll() { return make(Material.PAPER, "§d귀환서 (우클릭)", "scroll", "use", "scroll"); }
@@ -674,6 +679,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         if (use == null) return;
         e.setCancelled(true);
         if (use.equals("orb")) {
+            stat(p, "orb", 1);
             hand.setAmount(hand.getAmount() - 1);
             p.giveExp(100);
             p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.4f);
@@ -707,6 +713,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             if (!"scroll".equals(tag(now, "use"))) return;
             now.setAmount(now.getAmount() - 1);
             p.teleport(to);
+            stat(p, "scroll", 1);
         }, 60L);
     }
 
@@ -714,6 +721,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     boolean pay(Player p, int price) {
         if (money(p) < price) { p.sendMessage("§c돈이 부족해요. (필요: " + price + "원)"); return false; }
         money(p, money(p) - price);
+        stat(p, "spent", price);
         if (money(p) == 0) stat(p, "broke", 1);
         return true;
     }
@@ -730,6 +738,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             meta.getPersistentDataContainer().set(key("up"), PersistentDataType.INTEGER, level + 1);
             it.setItemMeta(meta);
             redraw(it);
+            if (level + 1 > stat(p.getUniqueId(), "maxup")) stat(p, "maxup", level + 1 - stat(p.getUniqueId(), "maxup"));
             if (level + 1 == 10) first(p, "smith");
             p.sendMessage("§a강화 성공! +" + (level + 1));
             p.playSound(p.getLocation(), Sound.BLOCK_ANVIL_USE, 1f, 1.2f);
@@ -779,7 +788,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     void drawWork(Player p, Work w) {
         w.inv.setItem(4, wallet(p));
         if (w.mode.equals("gacha")) {
-            w.inv.setItem(SLOT, button(Material.CHEST, "§d§l뽑기 (10000원)", "여기를 누르면 룰렛이 돌아가요",
+            w.inv.setItem(SLOT, button(Material.CHEST, "§d§l뽑기 (5000원)", "여기를 누르면 룰렛이 돌아가요",
                 "일반 · 희귀 · 영웅 · 전설", "그냥 창을 닫으면 돈이 안 나가요"));
             return;
         }
@@ -904,10 +913,17 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         openNpc(p, e.getAttacked().getPersistentDataContainer().get(key("npc"), PersistentDataType.STRING));
     }
 
+    @EventHandler public void noElytra(EntityToggleGlideEvent e) { // 청크 부담 때문에 겉날개 활공 금지
+        if (!e.isGliding() || !(e.getEntity() instanceof Player p)) return;
+        e.setCancelled(true);
+        p.sendActionBar(Component.text("§c이 서버에서는 겉날개를 쓸 수 없어요."));
+    }
+
     // ── 뽑기: 룰렛 연출 ──
     static class Menu implements InventoryHolder {
         Inventory inv;
         String mode = "";
+        int page;
         public Inventory getInventory() { return inv; }
     }
     record Prize(int weight, int tier, String name, ItemStack icon, java.util.function.Consumer<Player> give) {}
@@ -923,26 +939,79 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         return new Prize(weight, tier, amount + "원", new ItemStack(Material.GOLD_INGOT), p -> reward(p, amount));
     }
     ItemStack many(ItemStack it, int n) { it.setAmount(n); return it; }
+    ItemStack gear(Material m, String name, int up) { // 미리 강화된 장비
+        ItemStack it = new ItemStack(m);
+        ItemMeta meta = it.getItemMeta();
+        meta.displayName(Component.text(name));
+        meta.getPersistentDataContainer().set(key("up"), PersistentDataType.INTEGER, up);
+        it.setItemMeta(meta);
+        redraw(it);
+        return it;
+    }
+    ItemStack legendRod() {
+        ItemStack it = new ItemStack(Material.FISHING_ROD);
+        ItemMeta meta = it.getItemMeta();
+        meta.displayName(Component.text("§6§l강태공의 낚싯대"));
+        meta.addEnchant(Enchantment.LUCK_OF_THE_SEA, 3, true);
+        meta.addEnchant(Enchantment.LURE, 3, true);
+        meta.addEnchant(Enchantment.UNBREAKING, 3, true);
+        it.setItemMeta(meta);
+        return it;
+    }
+    ItemStack book(Enchantment ench) {
+        ItemStack it = new ItemStack(Material.ENCHANTED_BOOK);
+        var meta = (org.bukkit.inventory.meta.EnchantmentStorageMeta) it.getItemMeta();
+        meta.addStoredEnchant(ench, 1, true);
+        it.setItemMeta(meta);
+        return it;
+    }
+    Prize goods(int weight, int tier, String name, Material m, int n) {
+        return item(weight, tier, name, new ItemStack(m, n));
+    }
     List<Prize> prizes() { // 등급: 0 일반, 1 희귀, 2 영웅, 3 전설
-        List<Prize> list = new ArrayList<>(List.of(
-            item(12, 0, "경험치 구슬 5개", many(orb(), 5)),
-            item(10, 0, "귀환서 8개", many(scroll(), 8)),
-            item(12, 0, "황금 당근 32개", new ItemStack(Material.GOLDEN_CARROT, 32)),
-            item(10, 0, "파인애플 씨앗 16개", many(seed(crop("pineapple")), 16)),
-            item(10, 0, "밭 10개", new ItemStack(Material.JUKEBOX, 10)),
-            cash(10, 0, 5000),
-            item(8, 1, "다이아몬드 8개", new ItemStack(Material.DIAMOND, 8)),
-            item(7, 1, "황금 사과 8개", new ItemStack(Material.GOLDEN_APPLE, 8)),
-            item(6, 1, "불사의 토템", new ItemStack(Material.TOTEM_OF_UNDYING)),
-            cash(5, 1, 15000),
-            item(3, 2, "네더라이트 주괴", new ItemStack(Material.NETHERITE_INGOT)),
-            item(2, 2, "마법이 부여된 황금 사과", new ItemStack(Material.ENCHANTED_GOLDEN_APPLE)),
-            cash(1, 3, 100000),
-            item(1, 3, "겉날개", new ItemStack(Material.ELYTRA))));
-        list.add(item(9, 1, "마법석 2개", many(stone(), 2)));
-        list.add(item(5, 2, "마법석 6개", many(stone(), 6)));
-        list.add(item(1, 3, "마법석 30개", many(stone(), 30)));
-        return list;
+        return new ArrayList<>(List.of(
+            // 일반
+            item(7, 0, "경험치 구슬 5개", many(orb(), 5)),
+            item(6, 0, "귀환서 6개", many(scroll(), 6)),
+            item(6, 0, "딸기 씨앗 48개", many(seed(crop("strawberry")), 48)),
+            item(6, 0, "파인애플 씨앗 32개", many(seed(crop("pineapple")), 32)),
+            goods(6, 0, "밭 8개", Material.JUKEBOX, 8),
+            goods(6, 0, "황금 당근 24개", Material.GOLDEN_CARROT, 24),
+            goods(5, 0, "스테이크 32개", Material.COOKED_BEEF, 32),
+            goods(5, 0, "케이크", Material.CAKE, 1),
+            goods(5, 0, "철 주괴 16개", Material.IRON_INGOT, 16),
+            goods(4, 0, "벚나무 묘목 8개", Material.CHERRY_SAPLING, 8),
+            goods(4, 0, "폭죽 32개", Material.FIREWORK_ROCKET, 32),
+            cash(8, 0, 2000),
+            // 희귀
+            item(5, 1, "마법석 2개", many(stone(), 2)),
+            goods(4, 1, "다이아몬드 8개", Material.DIAMOND, 8),
+            goods(3, 1, "황금 사과 6개", Material.GOLDEN_APPLE, 6),
+            goods(3, 1, "불사의 토템", Material.TOTEM_OF_UNDYING, 1),
+            goods(3, 1, "안장", Material.SADDLE, 1),
+            goods(2, 1, "이름표 2개", Material.NAME_TAG, 2),
+            goods(3, 1, "늑대 생성 알", Material.WOLF_SPAWN_EGG, 1),
+            goods(3, 1, "고양이 생성 알", Material.CAT_SPAWN_EGG, 1),
+            goods(2, 1, "앵무새 생성 알", Material.PARROT_SPAWN_EGG, 1),
+            goods(2, 1, "음반 - Pigstep", Material.MUSIC_DISC_PIGSTEP, 1),
+            cash(4, 1, 7000),
+            // 영웅
+            item(2, 2, "마법석 6개", many(stone(), 6)),
+            item(2, 2, "강태공의 낚싯대", legendRod()),
+            item(2, 2, "+3 다이아 곡괭이", gear(Material.DIAMOND_PICKAXE, "§b대박 곡괭이", 3)),
+            item(2, 2, "+3 다이아 검", gear(Material.DIAMOND_SWORD, "§b대박 검", 3)),
+            goods(2, 2, "셜커 상자", Material.SHULKER_BOX, 1),
+            goods(1, 2, "삼지창", Material.TRIDENT, 1),
+            goods(2, 2, "네더라이트 주괴", Material.NETHERITE_INGOT, 1),
+            goods(1, 2, "마법이 부여된 황금 사과", Material.ENCHANTED_GOLDEN_APPLE, 1),
+            goods(1, 2, "알레이 생성 알", Material.ALLAY_SPAWN_EGG, 1),
+            // 전설
+            cash(1, 3, 50000),
+            item(1, 3, "마법석 20개", many(stone(), 20)),
+            item(1, 3, "+5 네더라이트 검", gear(Material.NETHERITE_SWORD, "§6§l전설의 검", 5)),
+            item(1, 3, "수선 마법 부여 책", book(Enchantment.MENDING)),
+            goods(1, 3, "신호기", Material.BEACON, 1),
+            goods(1, 3, "드래곤 알 (장식 트로피)", Material.DRAGON_EGG, 1)));
     }
     Prize draw(List<Prize> list) {
         int roll = (int) (Math.random() * list.stream().mapToInt(Prize::weight).sum());
@@ -962,7 +1031,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
     void gacha(Player p) {
         UUID uid = p.getUniqueId();
-        if (pending.containsKey(uid) || !pay(p, 10000)) return;
+        if (pending.containsKey(uid) || !pay(p, 5000)) return;
         List<Prize> list = prizes();
         Prize win = draw(list);
         Menu menu = new Menu();
@@ -974,7 +1043,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             win.give.accept(p);
             stat(p, "gacha", 1);
             if (win.tier == 0) stat(p, "trash", 1);
-            if (win.tier == 3) first(p, "heaven");
+            if (win.tier == 3) { stat(p, "legend", 1); first(p, "heaven"); }
         });
         Bukkit.getScheduler().runTask(this, () -> p.openInventory(menu.inv));
         spin(p, menu, reel, win, 0);
@@ -1035,8 +1104,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Title("mole", "§e두더지 잡이", "get", "mole", 5, "황금 두더지 5마리"),
         new Title("gambler", "§5뽑기 중독", "get", "gacha", 20, "뽑기 20번"),
         new Title("phoenix", "§7불사조", "get", "death", 30, "30번 부활"),
-        new Title("rich", "§e자산가", "get", "money", 100000, "소지금 100,000원"),
-        new Title("king_money", "§6§l♛ 재벌", "top", "money", 200000, "소지금 서버 1등 (20만원 이상)"),
+        new Title("rich", "§e자산가", "get", "money", 30000, "소지금 30,000원"),
+        new Title("king_money", "§6§l♛ 재벌", "top", "money", 50000, "소지금 서버 1등 (5만원 이상)"),
         new Title("king_farm", "§a§l♛ 농사의 신", "top", "harvest", 500, "수확 횟수 서버 1등 (500 이상)"),
         new Title("king_fish", "§b§l♛ 낚시왕", "top", "size", 200, "가장 큰 물고기 서버 1등 (200cm 이상)"),
         new Title("sprout", "§a새싹 농부", "get", "harvest", 10, "작물 10번 수확"),
@@ -1046,14 +1115,14 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Title("hobby", "§b낚시 입문", "get", "fish", 10, "물고기 10마리"),
         new Title("shiny", "§e첫 황금", "get", "gold", 1, "황금 작물 첫 수확"),
         new Title("midas", "§6§l미다스", "get", "gold", 100, "황금 작물 100개"),
-        new Title("seller", "§e장사꾼", "get", "sold", 100000, "누적 판매 100,000원"),
-        new Title("merchant", "§6거상", "get", "sold", 1000000, "누적 판매 1,000,000원"),
+        new Title("seller", "§e장사꾼", "get", "sold", 50000, "누적 판매 50,000원"),
+        new Title("merchant", "§6거상", "get", "sold", 300000, "누적 판매 300,000원"),
         new Title("miner", "§7광부", "get", "ore", 500, "광석 500개 채굴"),
         new Title("slayer", "§c몬스터 사냥꾼", "get", "kill", 500, "몬스터 500마리 처치"),
         new Title("mole30", "§e두더지의 천적", "get", "mole", 30, "황금 두더지 30마리"),
         new Title("gamble100", "§5§l도박왕", "get", "gacha", 100, "뽑기 100번"),
         new Title("mage", "§d마법 연구가", "get", "ench", 30, "인챈트 30번"),
-        new Title("rich2", "§6만석꾼", "get", "money", 500000, "소지금 500,000원"),
+        new Title("rich2", "§6만석꾼", "get", "money", 150000, "소지금 150,000원"),
         new Title("lava", "§6뜨거운 맛", "hidden", "lava", 1, "숨겨진 조건"),
         new Title("gravity", "§7중력 체험자", "hidden", "fall", 10, "숨겨진 조건"),
         new Title("swim", "§9맥주병", "hidden", "drown", 3, "숨겨진 조건"),
@@ -1069,17 +1138,63 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Title("gourmet", "§2괴식 미식가", "hidden", "rotten", 20, "숨겨진 조건"),
         new Title("sleepy", "§9잠꾸러기", "hidden", "sleep", 20, "숨겨진 조건"),
         new Title("bully", "§c상인 괴롭히기", "hidden", "poke", 50, "숨겨진 조건"),
-        new Title("million", "§6§l★ 최초의 백만장자", "first", "", 0, "서버 최초 소지금 1,000,000원"),
+        new Title("h_strawberry", "§c딸기 공주", "get", "h_strawberry", 100, "딸기 100번 수확"),
+        new Title("h_tomato", "§c토마토 대장", "get", "h_tomato", 100, "토마토 100번 수확"),
+        new Title("h_corn", "§e옥수수 털이범", "get", "h_corn", 100, "옥수수 100번 수확"),
+        new Title("h_eggplant", "§5가지가지 한다", "get", "h_eggplant", 100, "가지 100번 수확"),
+        new Title("h_grape", "§d와인 장인", "get", "h_grape", 100, "포도 100번 수확"),
+        new Title("h_pineapple", "§6파인애플 왕", "get", "h_pineapple", 100, "파인애플 100번 수확"),
+        new Title("harvest2500", "§a수확 기계", "get", "harvest", 2500, "작물 2500번 수확"),
+        new Title("plant100", "§a모종삽", "get", "plant", 100, "씨앗 100개 심기"),
+        new Title("plant2000", "§2§l푸른 대지", "get", "plant", 2000, "씨앗 2000개 심기"),
+        new Title("water300", "§3인간 스프링클러", "get", "water", 300, "물뿌리개 300번 채우기"),
+        new Title("fish200", "§b어부", "get", "fish", 200, "물고기 200마리"),
+        new Title("big5", "§6월척 헌터", "get", "big", 5, "월척 5마리"),
+        new Title("big30", "§6§l월척 제조기", "get", "big", 30, "월척 30마리"),
+        new Title("puffer", "§e복어 조리사", "get", "f_puffer", 10, "복어 10마리"),
+        new Title("tuna", "§9참치 해체쇼", "get", "f_tuna", 10, "참치 10마리"),
+        new Title("sword", "§3청새치 사냥꾼", "get", "f_swordfish", 5, "청새치 5마리"),
+        new Title("koi", "§6비단잉어 수집가", "get", "f_goldkoi", 3, "황금 비단잉어 3마리"),
+        new Title("gold300", "§6§l황금 농장", "get", "gold", 300, "황금 작물 300개"),
+        new Title("spent1", "§e지름신", "get", "spent", 30000, "누적 30,000원 쓰기"),
+        new Title("spent2", "§6§l큰손", "get", "spent", 200000, "누적 200,000원 쓰기"),
+        new Title("gacha1", "§d첫 뽑기", "get", "gacha", 1, "뽑기 1번"),
+        new Title("legend", "§6전설을 본 자", "get", "legend", 1, "뽑기 전설 1번"),
+        new Title("legend5", "§6§l행운의 화신", "get", "legend", 5, "뽑기 전설 5번"),
+        new Title("ench1", "§d첫 마법", "get", "ench", 1, "인챈트 1번"),
+        new Title("ench100", "§5§l대마법사", "get", "ench", 100, "인챈트 100번"),
+        new Title("up5", "§7쓸만한 장비", "get", "maxup", 5, "+5 강화 성공"),
+        new Title("up7", "§b명장", "get", "maxup", 7, "+7 강화 성공"),
+        new Title("up9", "§c§l신의 망치", "get", "maxup", 9, "+9 강화 성공"),
+        new Title("kill100", "§c파수꾼", "get", "kill", 100, "몬스터 100마리 처치"),
+        new Title("kill2000", "§4§l학살자", "get", "kill", 2000, "몬스터 2000마리 처치"),
+        new Title("ore100", "§7초보 광부", "get", "ore", 100, "광석 100개 채굴"),
+        new Title("ore2000", "§8§l땅굴왕", "get", "ore", 2000, "광석 2000개 채굴"),
+        new Title("mole1", "§e뿅망치", "get", "mole", 1, "황금 두더지 1마리"),
+        new Title("orb20", "§a경험치 흡입기", "get", "orb", 20, "경험치 구슬 20개 사용"),
+        new Title("scroll20", "§d집순이 집돌이", "get", "scroll", 20, "귀환서 20번 사용"),
+        new Title("portal50", "§5차원 여행자", "get", "portal", 50, "포탈 50번 타기"),
+        new Title("death100", "§8§l윤회", "hidden", "death", 100, "숨겨진 조건"),
+        new Title("brag100", "§d§l슈퍼스타", "hidden", "brag", 100, "숨겨진 조건"),
+        new Title("sleep100", "§9§l겨울잠", "hidden", "sleep", 100, "숨겨진 조건"),
+        new Title("angel2", "§f§l산타클로스", "hidden", "sent", 200000, "숨겨진 조건"),
+        new Title("titles10", "§f칭호 수집가", "get", "titles", 10, "칭호 10개 모으기"),
+        new Title("titles30", "§b칭호 사냥꾼", "get", "titles", 30, "칭호 30개 모으기"),
+        new Title("titles50", "§d§l칭호 박사", "get", "titles", 50, "칭호 50개 모으기"),
+        new Title("titles70", "§6§l★ 칭호 마스터", "get", "titles", 70, "칭호 70개 모으기"),
+        new Title("million", "§6§l★ 최초의 대부호", "first", "", 0, "서버 최초 소지금 300,000원"),
         new Title("wizard", "§b§l★ 마법의 선구자", "first", "", 0, "서버 최초 III 인챈트"),
         new Title("smith", "§d§l★ 전설의 대장장이", "first", "", 0, "서버 최초 +10 강화"),
         new Title("dragon", "§e§l★ 용왕의 선택", "first", "", 0, "서버 최초 황금 비단잉어"),
         new Title("heaven", "§5§l★ 하늘이 내린 자", "first", "", 0, "서버 최초 뽑기 전설 등급"));
 
     int stat(UUID u, String k) { return ranks.getInt(u + "." + k); }
-    boolean owns(Player p, Title t) {
-        if (!t.kind.equals("get") && !t.kind.equals("hidden")) return p.getUniqueId().toString().equals(ranks.getString("unique." + t.id));
-        return ranks.getBoolean(p.getUniqueId() + ".got." + t.id);
+    boolean owns(Player p, Title t) { return owns(p.getUniqueId(), t); }
+    boolean owns(UUID u, Title t) {
+        if (!t.kind.equals("get") && !t.kind.equals("hidden")) return u.toString().equals(ranks.getString("unique." + t.id));
+        return ranks.getBoolean(u + ".got." + t.id);
     }
+    int titleCount(UUID u) { return (int) TITLES.stream().filter(t -> owns(u, t)).count(); }
     void saveRanks() {
         try { ranks.save(moneyFile); } catch (IOException ex) { getLogger().severe("기록 저장 실패: " + ex.getMessage()); }
     }
@@ -1091,7 +1206,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         UUID u = p.getUniqueId();
         ranks.set(u + ".name", p.getName());
         for (Title t : TITLES) {
-            if (t.kind.equals("first") || stat(u, t.stat) < t.need || owns(p, t)) continue;
+            if (t.kind.equals("first") || owns(p, t)) continue;
+            if ((t.stat.equals("titles") ? titleCount(u) : stat(u, t.stat)) < t.need) continue;
             if (t.kind.equals("get") || t.kind.equals("hidden")) {
                 ranks.set(u + ".got." + t.id, true);
                 celebrate(p, t);
@@ -1127,11 +1243,16 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         p.displayName(Component.text(prefix + p.getName()));
         p.playerListName(Component.text(prefix + p.getName()));
     }
-    void titleMenu(Player p) {
+    void titleMenu(Player p, int page) {
         Menu menu = new Menu();
         menu.mode = "titles";
-        menu.inv = Bukkit.createInventory(menu, 54, Component.text("칭호 (클릭해서 장착)"));
-        for (int i = 0; i < TITLES.size(); i++) {
+        menu.page = page;
+        int pages = (TITLES.size() + 44) / 45;
+        menu.inv = Bukkit.createInventory(menu, 54, Component.text("칭호 도감 " + (page + 1) + "/" + pages + " (클릭해서 장착)"));
+        if (page > 0) menu.inv.setItem(45, button(Material.ARROW, "§f이전 쪽"));
+        menu.inv.setItem(49, button(Material.BOOK, "§d모은 칭호 " + titleCount(p.getUniqueId()) + " / " + TITLES.size()));
+        if (page < pages - 1) menu.inv.setItem(53, button(Material.ARROW, "§f다음 쪽"));
+        for (int i = page * 45; i < Math.min(TITLES.size(), page * 45 + 45); i++) {
             Title t = TITLES.get(i);
             ItemStack it = new ItemStack(owns(p, t) ? Material.NAME_TAG : Material.GRAY_DYE);
             ItemMeta meta = it.getItemMeta();
@@ -1142,7 +1263,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             if (holder != null) lore.add(Component.text("§7현재 주인: " + ranks.getString(holder + ".name")));
             meta.lore(lore);
             it.setItemMeta(meta);
-            menu.inv.setItem(i, it);
+            menu.inv.setItem(i - page * 45, it);
         }
         Bukkit.getScheduler().runTask(this, () -> p.openInventory(menu.inv));
     }
@@ -1157,7 +1278,14 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             return;
         }
         if (menu.mode.equals("main") || menu.mode.equals("sell")) { mainClick(p, menu.mode, slot); return; }
-        if (!menu.mode.equals("titles") || slot < 0 || slot >= TITLES.size() || !owns(p, TITLES.get(slot))) return;
+        if (!menu.mode.equals("titles") || slot < 0 || slot >= 54) return;
+        if (slot >= 45) {
+            int next = slot == 45 ? menu.page - 1 : slot == 53 ? menu.page + 1 : menu.page;
+            if (next != menu.page && next >= 0 && next * 45 < TITLES.size()) titleMenu(p, next);
+            return;
+        }
+        slot += menu.page * 45;
+        if (slot >= TITLES.size() || !owns(p, TITLES.get(slot))) return;
         ranks.set(p.getUniqueId() + ".title", TITLES.get(slot).id);
         saveRanks();
         applyTitle(p);
@@ -1508,6 +1636,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             p.teleport(destination(dest));
             p.playSound(p.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 1f, 1f);
             p.sendActionBar(Component.text("§e" + PLACES.get(dest)));
+            stat(p, "portal", 1);
         });
     }
     @EventHandler public void portalPhysics(BlockPhysicsEvent e) {
@@ -1526,7 +1655,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         p.getPersistentDataContainer().set(key("money"), PersistentDataType.INTEGER, v);
         ranks.set(p.getUniqueId() + ".name", p.getName());
         ranks.set(p.getUniqueId() + ".money", v);
-        if (v >= 1000000) first(p, "million");
+        if (v >= 300000) first(p, "million");
         check(p);
     }
     @EventHandler public void join(PlayerJoinEvent e) {
@@ -1545,7 +1674,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             money(p, money(p) + 200);
             p.sendMessage("§a출석 보상 200원!");
         }
-        p.sendMessage("§e오늘의 인기 작물: " + special().name + " (판매가 2배)");
+        p.sendMessage("§e오늘의 인기 작물: " + special().name + " (판매가 1.5배)");
     }
 
     static class Shop implements InventoryHolder {
@@ -1576,7 +1705,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     ItemStack wallet(Player p) { return button(Material.GOLD_INGOT, "§6내 돈: " + money(p) + "원"); }
     void openShop(Player p) {
         Shop s = new Shop();
-        s.inv = Bukkit.createInventory(s, 54, Component.text("상점 | 오늘 2배: " + special().name));
+        s.inv = Bukkit.createInventory(s, 54, Component.text("상점 | 오늘 1.5배: " + special().name));
         for (int i = 0; i < CROPS.size(); i++) sellSlot(s, i, seed(CROPS.get(i)), CROPS.get(i).seed);
         sellSlot(s, 9, new ItemStack(Material.JUKEBOX), 150);
         sellSlot(s, 10, can(), 300);
@@ -1616,10 +1745,10 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     void openMain(Player p) {
         Menu menu = new Menu();
         menu.mode = "main";
-        menu.inv = Bukkit.createInventory(menu, 27, Component.text("써니팜 메뉴"));
+        menu.inv = Bukkit.createInventory(menu, 27, Component.text("칭호 레이스 메뉴"));
         menu.inv.setItem(4, wallet(p));
         menu.inv.setItem(11, button(Material.NAME_TAG, "§b칭호 도감"));
-        menu.inv.setItem(13, button(Material.GOLD_BLOCK, "§e부자 랭킹"));
+        menu.inv.setItem(13, button(Material.GOLD_BLOCK, "§e랭킹", "칭호 레이스 · 부자 순위"));
         menu.inv.setItem(15, button(Material.SPYGLASS, "§6자랑하기", "손에 든 아이템을 모두에게 보여줘요"));
         menu.inv.setItem(22, button(Material.EMERALD, "§a사고팔기 · 강화 · 뽑기", "광장 상인에게 가세요"));
         p.openInventory(menu.inv);
@@ -1641,7 +1770,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
                 return;
             }
             switch (slot) {
-                case 11 -> titleMenu(p);
+                case 11 -> titleMenu(p, 0);
                 case 13 -> { p.closeInventory(); p.performCommand("sunnyfarm:rank"); }
                 case 15 -> { p.closeInventory(); brag(p); }
                 default -> { }
@@ -1740,6 +1869,11 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         if (!(sender instanceof Player p)) return true;
         if (cmd.getName().equals("money")) { p.sendMessage("§6소지금: " + money(p) + "원"); return true; }
         if (cmd.getName().equals("rank")) {
+            p.sendMessage("§d=== 칭호 레이스 (전체 " + TITLES.size() + "개) ===");
+            var race = ranks.getKeys(false).stream().filter(k -> ranks.contains(k + ".money")).map(UUID::fromString)
+                .sorted(Comparator.comparingInt((UUID u) -> titleCount(u)).reversed()).limit(10).toList();
+            for (int i = 0; i < race.size(); i++)
+                p.sendMessage((i + 1) + "위 " + ranks.getString(race.get(i) + ".name") + " - " + titleCount(race.get(i)) + "개");
             p.sendMessage("§e=== 부자 랭킹 ===");
             var top = ranks.getKeys(false).stream().filter(k -> ranks.contains(k + ".money"))
                 .sorted(Comparator.comparingInt((String k) -> ranks.getInt(k + ".money")).reversed()).limit(10).toList();
@@ -1769,7 +1903,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             case "brag" -> { brag(p); return true; }
             case "upgrade" -> { openWork(p, "upgrade"); return true; }
             case "gacha" -> { openWork(p, "gacha"); return true; }
-            case "title" -> { titleMenu(p); return true; }
+            case "title" -> { titleMenu(p, 0); return true; }
             case "send" -> {
                 Player to = args.length == 2 ? Bukkit.getPlayerExact(args[0]) : null;
                 int amount = args.length == 2 && args[1].matches("\\d{1,8}") ? Integer.parseInt(args[1]) : 0;
