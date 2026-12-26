@@ -64,6 +64,17 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Magic("lucky", "월척 행운", "FISHING_ROD", 3, "희귀 물고기 확률 증가"),
         new Magic("double", "쌍끌이", "FISHING_ROD", 3, "15/25/40% 확률로 두 마리"),
         new Magic("treasure", "보물 사냥", "FISHING_ROD", 3, "보물 상자 확률 증가"),
+        new Magic("frost", "빙결", "_SWORD,_AXE", 3, "적을 느리게 만듦"),
+        new Magic("bounty_hunter", "현상금", "_SWORD", 3, "몬스터 처치 시 5/10/15원"),
+        new Magic("magnet", "자석", "_PICKAXE,_AXE,_SHOVEL", 1, "캔 것이 바로 가방으로"),
+        new Magic("wisdom", "지혜", "_PICKAXE,_SHOVEL", 3, "광석을 캘 때 경험치 추가"),
+        new Magic("pocket", "농부의 주머니", "_HOE", 3, "수확할 때 10/20/30% 확률로 10원"),
+        new Magic("haggle", "흥정", "FISHING_ROD", 3, "낚은 물고기 판매가 +10/20/30%"),
+        new Magic("study", "낚시 수련", "FISHING_ROD", 3, "낚을 때 경험치 추가"),
+        new Magic("full", "든든함", "_HELMET", 3, "30/60/90% 확률로 배고픔 안 줄어듦"),
+        new Magic("regen", "재생", "_CHESTPLATE", 3, "체력이 천천히 회복"),
+        new Magic("antidote", "해독", "_LEGGINGS", 1, "독 · 위더에 안 걸림"),
+        new Magic("dolphin", "물갈퀴", "_BOOTS", 1, "헤엄이 빨라짐"),
         new Magic("night", "야간 투시", "_HELMET", 1, "밤에도 잘 보임"),
         new Magic("breath", "수중 호흡", "_HELMET", 1, "물속에서 숨쉬기"),
         new Magic("vital", "생명력", "_CHESTPLATE", 3, "하트 +2/4/6"),
@@ -77,16 +88,16 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     // id, 이름, 최소cm, 최대cm, 기본가, 출현 가중치, 희귀 여부
     record Fish(String id, String name, int min, int max, int price, int weight, boolean rare) {}
     static final List<Fish> FISHES = List.of(
-        new Fish("crucian", "붕어", 10, 35, 21, 30, false),
-        new Fish("mackerel", "고등어", 20, 50, 31, 25, false),
-        new Fish("carp", "잉어", 30, 90, 42, 18, false),
-        new Fish("salmon", "연어", 40, 100, 62, 12, false),
-        new Fish("catfish", "메기", 30, 120, 70, 10, false),
-        new Fish("puffer", "복어", 15, 45, 105, 7, true),
-        new Fish("eel", "장어", 40, 130, 125, 6, true),
-        new Fish("tuna", "참치", 80, 250, 210, 4, true),
-        new Fish("swordfish", "황새치", 120, 300, 315, 2, true),
-        new Fish("goldkoi", "황금 비단잉어", 30, 100, 1050, 1, true));
+        new Fish("crucian", "붕어", 10, 35, 105, 30, false),
+        new Fish("mackerel", "고등어", 20, 50, 155, 25, false),
+        new Fish("carp", "잉어", 30, 90, 210, 18, false),
+        new Fish("salmon", "연어", 40, 100, 310, 12, false),
+        new Fish("catfish", "메기", 30, 120, 350, 10, false),
+        new Fish("puffer", "복어", 15, 45, 525, 7, true),
+        new Fish("eel", "장어", 40, 130, 625, 6, true),
+        new Fish("tuna", "참치", 80, 250, 1050, 4, true),
+        new Fish("swordfish", "황새치", 120, 300, 1575, 2, true),
+        new Fish("goldkoi", "황금 비단잉어", 30, 100, 5250, 1, true));
 
     NamespacedKey key(String s) { return new NamespacedKey(this, s); }
     File graveFile, moneyFile;
@@ -156,10 +167,12 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
     int water(ItemStack it) { return it.getItemMeta().getPersistentDataContainer().getOrDefault(key("fill"), PersistentDataType.INTEGER, 0); }
     ItemStack stone() { return make(Material.PAPER, "§d마법석", "magic_stone", "stone", "1"); }
-    int lv(ItemStack it, String id) {
-        String v = tag(it, "magic");
-        if (v == null || !v.startsWith(id + ":")) return 0;
-        return Integer.parseInt(v.substring(id.length() + 1));
+    int lv(ItemStack it, String id) { return magicLevel(tag(it, "magic"), id); }
+    static int magicLevel(String v, String id) {
+        if (v != null)
+            for (String one : v.split(";"))
+                if (one.startsWith(id + ":")) return Integer.parseInt(one.substring(id.length() + 1));
+        return 0;
     }
     int up(ItemStack it) {
         if (it == null || !it.hasItemMeta()) return 0;
@@ -203,6 +216,22 @@ public class SunnyFarm extends JavaPlugin implements Listener {
                 w.inv.setItem(SLOT, null);
                 if (p.getInventory().addItem(held.clone()).isEmpty()) e.getDrops().add(held);
                 else p.getWorld().dropItemNaturally(p.getLocation(), held);
+            }
+        }
+        if (!e.getKeepInventory() && !e.getDrops().isEmpty()) { // 인벤 보호권: 하나 쓰고 그대로 부활
+            PlayerInventory bag = p.getInventory();
+            for (int i = 0; i < bag.getSize(); i++) {
+                ItemStack it = bag.getItem(i);
+                if (!"keep".equals(tag(it, "use"))) continue;
+                if (it.getAmount() > 1) { it.setAmount(it.getAmount() - 1); bag.setItem(i, it); }
+                else bag.setItem(i, null);
+                e.setKeepInventory(true);
+                e.setKeepLevel(true);
+                e.getDrops().clear();
+                e.setDroppedExp(0);
+                stat(p, "death", 1);
+                p.sendMessage("§b인벤 보호권을 사용했어요. 아이템이 그대로 남아요!");
+                return;
             }
         }
         if (e.getKeepInventory() || e.getDrops().isEmpty()) return;
@@ -409,6 +438,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         getServer().getScheduler().runTaskLater(this, d::remove, 6L);
         int replant = lv(hand, "replant");
         if (replant > 0 && Math.random() < 0.25 * replant) plant(soil, c);
+        if (Math.random() < 0.1 * lv(hand, "pocket")) money(p, money(p) + 10);
         stat(p, "h_" + c.id(), 1);
         stat(p, "harvest", 1);
         if (Math.random() < 0.02) mole(soil.getLocation().add(0.5, 1, 0.5));
@@ -440,6 +470,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         e.setDamage(damage);
         if (lv(hand, "poison") > 0) target.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 40 * lv(hand, "poison") + 20, 0));
         if (lv(hand, "flame") > 0) target.setFireTicks(60 * lv(hand, "flame"));
+        if (lv(hand, "frost") > 0) target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40 * lv(hand, "frost"), 1));
         if (lv(hand, "vampire") > 0)
             p.setHealth(Math.min(p.getHealth() + e.getFinalDamage() * 0.08 * lv(hand, "vampire"),
                 p.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue()));
@@ -482,6 +513,14 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         effect(p, PotionEffectType.NIGHT_VISION, lv(inv.getHelmet(), "night"), 260);
         effect(p, PotionEffectType.WATER_BREATHING, lv(inv.getHelmet(), "breath"), 40);
         effect(p, PotionEffectType.FIRE_RESISTANCE, lv(inv.getLeggings(), "fireproof"), 40);
+        if (p.isInWater()) effect(p, PotionEffectType.DOLPHINS_GRACE, lv(inv.getBoots(), "dolphin"), 40);
+        if (lv(inv.getLeggings(), "antidote") > 0) {
+            p.removePotionEffect(PotionEffectType.POISON);
+            p.removePotionEffect(PotionEffectType.WITHER);
+        }
+        int regen = lv(inv.getChestplate(), "regen");
+        var full = p.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        if (regen > 0 && !p.isDead() && full != null) p.setHealth(Math.min(full.getValue(), p.getHealth() + 0.05 * regen));
         Objective o = boards.get(p.getUniqueId());
         if (o == null) {
             Scoreboard board = Bukkit.getScoreboardManager().getNewScoreboard();
@@ -518,8 +557,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         it.setItemMeta(meta);
     }
     int lv(ItemMeta meta, String id) {
-        String v = meta.getPersistentDataContainer().get(key("magic"), PersistentDataType.STRING);
-        return v != null && v.startsWith(id + ":") ? Integer.parseInt(v.substring(id.length() + 1)) : 0;
+        return magicLevel(meta.getPersistentDataContainer().get(key("magic"), PersistentDataType.STRING), id);
     }
 
     // ── 마법 제단: 장비를 올리면 랜덤 인챈트 ──
@@ -539,6 +577,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
                 b.getDrops(hand, p).forEach(x -> b.getWorld().dropItemNaturally(b.getLocation(), x));
         }
         if (ore && p.getGameMode() == GameMode.SURVIVAL) stat(p, "ore", 1);
+        if (ore && p.getGameMode() == GameMode.SURVIVAL && lv(hand, "wisdom") > 0) p.giveExp(2 * lv(hand, "wisdom"));
         int smelt = lv(hand, "smelt");
         if (smelt > 0 && p.getGameMode() == GameMode.SURVIVAL && Math.random() < new double[]{0.4, 0.7, 1}[smelt - 1]) {
             Material out = m.name().endsWith("IRON_ORE") ? Material.IRON_INGOT : m.name().endsWith("GOLD_ORE") ? Material.GOLD_INGOT
@@ -566,6 +605,26 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         busy.add(p.getUniqueId());
         found.forEach(p::breakBlock);
         busy.remove(p.getUniqueId());
+    }
+    @EventHandler(ignoreCancelled = true) public void magnet(BlockDropItemEvent e) {
+        Player p = e.getPlayer();
+        if (lv(p.getInventory().getItemInMainHand(), "magnet") == 0 || e.getBlockState() instanceof org.bukkit.block.Container) return;
+        e.getItems().removeIf(x -> {
+            var left = p.getInventory().addItem(x.getItemStack());
+            if (left.isEmpty()) return true;
+            x.setItemStack(left.values().iterator().next());
+            return false;
+        });
+    }
+    @EventHandler public void bountyKill(EntityDeathEvent e) {
+        Player p = e.getEntity().getKiller();
+        if (p == null || !(e.getEntity() instanceof Monster)) return;
+        int level = lv(p.getInventory().getItemInMainHand(), "bounty_hunter");
+        if (level > 0) money(p, money(p) + 5 * level);
+    }
+    @EventHandler(ignoreCancelled = true) public void hunger(FoodLevelChangeEvent e) {
+        if (!(e.getEntity() instanceof Player p) || e.getFoodLevel() >= p.getFoodLevel()) return;
+        if (Math.random() < 0.3 * lv(p.getInventory().getHelmet(), "full")) e.setCancelled(true);
     }
     @EventHandler public void noCraft(PrepareItemCraftEvent e) {
         for (ItemStack it : e.getInventory().getMatrix())
@@ -653,7 +712,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         }
         double r = Math.pow(Math.random(), new double[]{2, 1.5, 1.1, 0.8}[lv(rod, "giant")]); // 큰 놈일수록 드묾
         int size = fish.min + (int) Math.round((fish.max - fish.min) * r);
-        int price = (int) (fish.price * (0.5 + 1.5 * r));
+        int price = (int) (fish.price * (0.5 + 1.5 * r) * (1 + 0.1 * lv(rod, "haggle")));
+        if (lv(rod, "study") > 0) p.giveExp(3 * lv(rod, "study"));
         String grade = r > 0.9 ? "§6[월척] " : r > 0.6 ? "§b[대] " : "§f";
         ItemStack it = make(Material.PAPER, grade + fish.name + " " + size + "cm", fish.id, "fish", fish.id);
         ItemMeta meta = it.getItemMeta();
@@ -677,11 +737,13 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             return it.getItemMeta().getPersistentDataContainer().getOrDefault(key("price"), PersistentDataType.INTEGER, 0) * it.getAmount();
         Crop c = crop(tag(it, "crop"));
         if (c == null) return it.hasItemMeta() ? 0 : ORES.getOrDefault(it.getType(), 0) * it.getAmount();
-        int base = c.price * it.getAmount() * (tag(it, "gold") != null ? 3 : 1);
+        int base = c.price * it.getAmount() * (tag(it, "gold") != null ? 2 : 1);
         return c == special() ? base * 3 / 2 : base;
     }
     ItemStack orb() { return make(Material.PAPER, "§a경험치 구슬 (우클릭)", "xp_orb", "use", "orb"); }
     ItemStack scroll() { return make(Material.PAPER, "§d귀환서 (우클릭)", "scroll", "use", "scroll"); }
+
+    ItemStack keeper() { return make(Material.ECHO_SHARD, "§b§l인벤 보호권", null, "use", "keep"); }
 
     final Set<UUID> returning = new HashSet<>();
     @EventHandler public void useItem(PlayerInteractEvent e) {
@@ -700,7 +762,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.4f);
             return;
         }
-        openScroll(p);
+        if (use.equals("scroll")) openScroll(p);
     }
     void openScroll(Player p) {
         Menu menu = new Menu();
@@ -820,7 +882,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             return;
         }
         List<String> lines = new ArrayList<>(List.of("마법석 1개 사용 (보유 " + stones(p) + "개)",
-            "이미 붙은 인챈트는 새 것으로 바뀌어요", "나올 수 있는 인챈트:"));
+            "1줄은 무조건, 2줄은 30% 확률", "이미 붙은 인챈트는 새 것으로 바뀌어요", "나올 수 있는 인챈트:"));
         MAGICS.stream().filter(m -> m.fits(it.getType())).forEach(m -> lines.add(" - " + m.name));
         w.inv.setItem(BUTTON, button(Material.AMETHYST_SHARD, "§d§l인챈트하기", lines.toArray(new String[0])));
     }
@@ -874,21 +936,33 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             if (tag(it, "stone") != null) { found = it; break; }
         if (found == null) { p.sendMessage("§c마법석이 없어요. 잡화 상인에게 살 수 있어요."); return; }
         found.setAmount(found.getAmount() - 1);
-        Magic m = fit.get((int) (Math.random() * fit.size()));
-        double r = Math.random();
-        int level = Math.min(m.max, r < 0.65 ? 1 : r < 0.92 ? 2 : 3);
+        List<Magic> pool = new ArrayList<>(fit);
+        Collections.shuffle(pool);
+        List<Magic> got = new ArrayList<>(pool.subList(0, pool.size() > 1 && Math.random() < 0.3 ? 2 : 1)); // 30%로 두 줄
+        List<Integer> levels = new ArrayList<>();
+        for (Magic m : got) {
+            double r = Math.random();
+            levels.add(Math.min(m.max, r < 0.65 ? 1 : r < 0.92 ? 2 : 3));
+        }
         w.finish = () -> {
             w.finish = null;
             ItemStack target = w.inv.getItem(SLOT);
             ItemMeta meta = target.getItemMeta();
-            meta.getPersistentDataContainer().set(key("magic"), PersistentDataType.STRING, m.id + ":" + level);
+            List<String> saved = new ArrayList<>(), names = new ArrayList<>();
+            for (int i = 0; i < got.size(); i++) {
+                saved.add(got.get(i).id + ":" + levels.get(i));
+                names.add(got.get(i).name + " " + ROMAN[levels.get(i)]);
+            }
+            meta.getPersistentDataContainer().set(key("magic"), PersistentDataType.STRING, String.join(";", saved));
             target.setItemMeta(meta);
             redraw(target);
             stat(p, "ench", 1);
-            if (level == 3) first(p, "wizard");
-            w.inv.setItem(BUTTON, button(Material.NETHER_STAR, "§d§l" + m.name + " " + ROMAN[level], m.how, "장비를 클릭하면 가져와요"));
-            p.playSound(p.getLocation(), level == 3 ? Sound.UI_TOAST_CHALLENGE_COMPLETE : Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1f, 1f);
-            if (level == 3) say("§d✦ " + p.getName() + "님이 " + m.name + " III 인챈트를 뽑았어요!");
+            boolean top = levels.contains(3);
+            if (top) first(p, "wizard");
+            w.inv.setItem(BUTTON, button(Material.NETHER_STAR, "§d§l" + String.join(" + ", names),
+                got.size() > 1 ? "✨ 두 줄이 붙었어요!" : got.get(0).how, "장비를 클릭하면 가져와요"));
+            p.playSound(p.getLocation(), top || got.size() > 1 ? Sound.UI_TOAST_CHALLENGE_COMPLETE : Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1f, 1f);
+            if (top) say("§d✦ " + p.getName() + "님이 " + String.join(" + ", names) + " 인챈트를 뽑았어요!");
         };
         roll(p, w, fit, 0);
     }
@@ -986,47 +1060,56 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
     List<Prize> prizes() { // 등급: 0 일반, 1 희귀, 2 영웅, 3 전설
         return new ArrayList<>(List.of(
-            // 일반
-            item(7, 0, "경험치 구슬 5개", many(orb(), 5)),
-            item(6, 0, "귀환서 6개", many(scroll(), 6)),
-            item(6, 0, "딸기 씨앗 48개", many(seed(crop("strawberry")), 48)),
-            item(6, 0, "파인애플 씨앗 32개", many(seed(crop("pineapple")), 32)),
-            goods(6, 0, "밭 8개", Material.JUKEBOX, 8),
-            goods(6, 0, "황금 당근 24개", Material.GOLDEN_CARROT, 24),
-            goods(5, 0, "스테이크 32개", Material.COOKED_BEEF, 32),
-            goods(5, 0, "케이크", Material.CAKE, 1),
-            goods(5, 0, "철 주괴 16개", Material.IRON_INGOT, 16),
-            goods(4, 0, "벚나무 묘목 8개", Material.CHERRY_SAPLING, 8),
-            goods(4, 0, "폭죽 32개", Material.FIREWORK_ROCKET, 32),
-            cash(8, 0, 2000),
-            // 희귀
-            item(5, 1, "마법석 2개", many(stone(), 2)),
-            goods(4, 1, "다이아몬드 8개", Material.DIAMOND, 8),
-            goods(3, 1, "황금 사과 6개", Material.GOLDEN_APPLE, 6),
-            goods(3, 1, "불사의 토템", Material.TOTEM_OF_UNDYING, 1),
-            goods(3, 1, "안장", Material.SADDLE, 1),
-            goods(2, 1, "이름표 2개", Material.NAME_TAG, 2),
-            goods(3, 1, "늑대 생성 알", Material.WOLF_SPAWN_EGG, 1),
-            goods(3, 1, "고양이 생성 알", Material.CAT_SPAWN_EGG, 1),
-            goods(2, 1, "앵무새 생성 알", Material.PARROT_SPAWN_EGG, 1),
-            goods(2, 1, "음반 - Pigstep", Material.MUSIC_DISC_PIGSTEP, 1),
-            cash(4, 1, 7000),
-            // 영웅
-            item(2, 2, "마법석 6개", many(stone(), 6)),
-            item(2, 2, "강태공의 낚싯대", legendRod()),
-            item(2, 2, "+3 다이아 곡괭이", gear(Material.DIAMOND_PICKAXE, "§b대박 곡괭이", 3)),
-            item(2, 2, "+3 다이아 검", gear(Material.DIAMOND_SWORD, "§b대박 검", 3)),
-            goods(2, 2, "셜커 상자", Material.SHULKER_BOX, 1),
-            goods(1, 2, "삼지창", Material.TRIDENT, 1),
-            goods(2, 2, "네더라이트 주괴", Material.NETHERITE_INGOT, 1),
-            goods(1, 2, "마법이 부여된 황금 사과", Material.ENCHANTED_GOLDEN_APPLE, 1),
-            goods(1, 2, "알레이 생성 알", Material.ALLAY_SPAWN_EGG, 1),
-            // 전설
-            cash(1, 3, 50000),
-            item(1, 3, "마법석 20개", many(stone(), 20)),
-            item(1, 3, "+5 네더라이트 검", gear(Material.NETHERITE_SWORD, "§6§l전설의 검", 5)),
-            item(1, 3, "수선 마법 부여 책", book(Enchantment.MENDING)),
-            goods(1, 3, "신호기", Material.BEACON, 1),
+            // 일반 62%
+            item(50, 0, "경험치 구슬 5개", many(orb(), 5)),
+            item(50, 0, "귀환서 6개", many(scroll(), 6)),
+            item(45, 0, "딸기 씨앗 48개", many(seed(crop("strawberry")), 48)),
+            item(45, 0, "파인애플 씨앗 32개", many(seed(crop("pineapple")), 32)),
+            goods(45, 0, "밭 8개", Material.JUKEBOX, 8),
+            goods(40, 0, "황금 당근 24개", Material.GOLDEN_CARROT, 24),
+            goods(40, 0, "스테이크 32개", Material.COOKED_BEEF, 32),
+            goods(25, 0, "케이크", Material.CAKE, 1),
+            goods(40, 0, "철 주괴 16개", Material.IRON_INGOT, 16),
+            goods(25, 0, "벚나무 묘목 8개", Material.CHERRY_SAPLING, 8),
+            goods(25, 0, "폭죽 32개", Material.FIREWORK_ROCKET, 32),
+            goods(10, 0, "화살 64개", Material.ARROW, 64),
+            goods(20, 0, "안장", Material.SADDLE, 1),
+            goods(20, 0, "이름표 2개", Material.NAME_TAG, 2),
+            goods(20, 0, "늑대 생성 알", Material.WOLF_SPAWN_EGG, 1),
+            goods(20, 0, "고양이 생성 알", Material.CAT_SPAWN_EGG, 1),
+            goods(15, 0, "앵무새 생성 알", Material.PARROT_SPAWN_EGG, 1),
+            goods(10, 0, "알레이 생성 알", Material.ALLAY_SPAWN_EGG, 1),
+            goods(15, 0, "음반 - Pigstep", Material.MUSIC_DISC_PIGSTEP, 1),
+            cash(60, 0, 2000),
+            // 희귀 26%
+            item(45, 1, "마법석 2개", many(stone(), 2)),
+            item(40, 1, "인벤 보호권", keeper()),
+            goods(35, 1, "다이아몬드 8개", Material.DIAMOND, 8),
+            goods(30, 1, "황금 사과 6개", Material.GOLDEN_APPLE, 6),
+            goods(30, 1, "불사의 토템", Material.TOTEM_OF_UNDYING, 1),
+            goods(25, 1, "경험치 병 32개", Material.EXPERIENCE_BOTTLE, 32),
+            goods(20, 1, "엔더 진주 16개", Material.ENDER_PEARL, 16),
+            cash(35, 1, 7000),
+            // 영웅 10%
+            item(14, 2, "인벤 보호권 3개", many(keeper(), 3)),
+            item(12, 2, "마법석 6개", many(stone(), 6)),
+            item(10, 2, "강태공의 낚싯대", legendRod()),
+            item(10, 2, "+3 다이아 곡괭이", gear(Material.DIAMOND_PICKAXE, "§b대박 곡괭이", 3)),
+            item(10, 2, "+3 다이아 검", gear(Material.DIAMOND_SWORD, "§b대박 검", 3)),
+            item(8, 2, "+3 다이아 흉갑", gear(Material.DIAMOND_CHESTPLATE, "§b대박 흉갑", 3)),
+            goods(10, 2, "셜커 상자", Material.SHULKER_BOX, 1),
+            goods(8, 2, "마법이 부여된 황금 사과", Material.ENCHANTED_GOLDEN_APPLE, 1),
+            goods(6, 2, "삼지창", Material.TRIDENT, 1),
+            goods(6, 2, "신호기", Material.BEACON, 1),
+            cash(6, 2, 15000),
+            // 전설 2%
+            goods(4, 3, "네더라이트 주괴", Material.NETHERITE_INGOT, 1),
+            cash(3, 3, 50000),
+            item(3, 3, "마법석 20개", many(stone(), 20)),
+            item(3, 3, "+5 네더라이트 검", gear(Material.NETHERITE_SWORD, "§6§l전설의 검", 5)),
+            item(2, 3, "+5 네더라이트 곡괭이", gear(Material.NETHERITE_PICKAXE, "§6§l전설의 곡괭이", 5)),
+            item(2, 3, "+5 네더라이트 흉갑", gear(Material.NETHERITE_CHESTPLATE, "§6§l전설의 흉갑", 5)),
+            item(2, 3, "수선 마법 부여 책", book(Enchantment.MENDING)),
             goods(1, 3, "드래곤 알 (장식 트로피)", Material.DRAGON_EGG, 1)));
     }
     Prize draw(List<Prize> list) {
@@ -1805,6 +1888,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         sellSlot(s, 11, orb(), 800);
         sellSlot(s, 12, scroll(), 250);
         sellSlot(s, 18, stone(), 3000);
+        sellSlot(s, 19, keeper(), 3000);
         s.inv.setItem(49, wallet(p));
         p.openInventory(s.inv);
     }
