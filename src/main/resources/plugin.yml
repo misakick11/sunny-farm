@@ -18,6 +18,5 @@ commands:
   shop: { aliases: [상점] }
   money: { aliases: [돈] }
   rank: { aliases: [랭킹] }
-  event: { aliases: [이벤트], permission: sunnyfarm.event }
 permissions:
   sunnyfarm.event: { default: op }

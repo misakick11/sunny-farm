@@ -102,12 +102,9 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         ranks = YamlConfiguration.loadConfiguration(moneyFile);
         getServer().getPluginManager().registerEvents(this, this);
         Bukkit.removeRecipe(NamespacedKey.minecraft("jukebox"));
+        getServer().getWorlds().forEach(w -> w.getEntities().forEach(this::removeOldBoss));
         getServer().getScheduler().runTaskTimer(this, this::tick, 100L, 100L);
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(this::refresh), 10L, 10L);
-        getServer().getScheduler().runTaskTimer(this, () -> { // 20분마다 이벤트
-            if (getServer().getOnlinePlayers().isEmpty()) return;
-            if (Math.random() < 0.5) meteor(); else boss();
-        }, 24000L, 24000L);
     }
 
     // ───────── 아이템 ─────────
@@ -564,94 +561,32 @@ public class SunnyFarm extends JavaPlugin implements Listener {
     }
 
     // ───────── 이벤트: 운석 · 현상수배 · 두더지 · 보물 낚시 ─────────
-    Block star;
-    Zombie bossMob;
-    final Set<UUID> fighters = new HashSet<>();
 
     void say(String msg) { Bukkit.broadcast(Component.text(msg)); }
     void reward(Player p, int amount) { money(p, money(p) + amount); p.sendMessage("§a+" + amount + "원"); }
-    Player anyone() {
-        List<Player> list = new ArrayList<>(getServer().getOnlinePlayers());
-        list.removeIf(p -> p.getWorld().getEnvironment() != World.Environment.NORMAL);
-        return list.isEmpty() ? null : list.get((int) (Math.random() * list.size()));
-    }
-    Block ground(Location l, int min, int max) {
-        double angle = Math.random() * Math.PI * 2, dist = min + Math.random() * (max - min);
-        return l.getWorld().getHighestBlockAt((int) (l.getX() + Math.cos(angle) * dist),
-            (int) (l.getZ() + Math.sin(angle) * dist)).getRelative(BlockFace.UP);
-    }
-    void clearStar() {
-        if (star != null && star.getType() == Material.CRYING_OBSIDIAN) star.setType(Material.AIR);
-        star = null;
-    }
     @Override public void onDisable() {
         for (Player p : getServer().getOnlinePlayers())
             if (p.getOpenInventory().getTopInventory().getHolder() instanceof Work w) takeBack(p, w);
         new ArrayList<>(pending.values()).forEach(Runnable::run);
         pending.clear();
-        clearStar();
-        if (bossMob != null) bossMob.remove();
     }
-    void meteor() {
-        Player p = anyone();
-        if (p == null) return;
-        clearStar();
-        Block b = ground(p.getLocation(), 60, 150);
-        if (!b.getType().isAir()) return;
-        star = b;
-        star.setType(Material.CRYING_OBSIDIAN);
-        star.getWorld().strikeLightningEffect(star.getLocation());
-        say("§b☄ 별똥별이 떨어졌다! 좌표 " + star.getX() + " " + star.getY() + " " + star.getZ() + " — 먼저 캐는 사람이 임자!");
-    }
-    void boss() {
-        Player p = anyone();
-        if (p == null || (bossMob != null && bossMob.isValid())) return;
-        Block b = ground(p.getLocation(), 25, 40);
-        fighters.clear();
-        bossMob = b.getWorld().spawn(b.getLocation(), Zombie.class, z -> {
-            z.customName(Component.text("§c현상수배: 밭 도둑 대장"));
-            z.setCustomNameVisible(true);
-            z.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).setBaseValue(150);
-            z.setHealth(150);
-            z.setAdult();
-            z.setGlowing(true);
-            z.setRemoveWhenFarAway(false);
-            z.getEquipment().setHelmet(new ItemStack(Material.GOLDEN_HELMET));
-            z.getEquipment().setHelmetDropChance(0);
-        });
-        say("§c⚔ 밭 도둑 대장 출현! 좌표 " + b.getX() + " " + b.getY() + " " + b.getZ() + " — 같이 잡으면 전원 1000원!");
-    }
-    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true) public void mineStar(BlockBreakEvent e) {
-        if (star == null || !e.getBlock().equals(star)) return;
-        e.setCancelled(true);
-        clearStar();
-        Player p = e.getPlayer();
-        giveItem(p, many(stone(), 2));
-        reward(p, 500);
-        stat(p, "meteor", 1);
-        say("§b" + p.getName() + "님이 별똥별에서 마법석 2개를 얻었어요!");
-    }
-    @EventHandler(ignoreCancelled = true) public void bossHit(EntityDamageByEntityEvent e) {
-        if (bossMob == null || !e.getEntity().equals(bossMob)) return;
-        Entity from = e.getDamager() instanceof Projectile pr && pr.getShooter() instanceof Player sh ? sh : e.getDamager();
-        if (from instanceof Player p) fighters.add(p.getUniqueId());
-    }
-    @EventHandler public void eventDeath(EntityDeathEvent e) {
+    @EventHandler public void moleDeath(EntityDeathEvent e) {
         LivingEntity dead = e.getEntity();
-        if (dead.equals(bossMob)) {
-            for (UUID u : fighters) {
-                Player p = Bukkit.getPlayer(u);
-                if (p != null) { reward(p, 1000); stat(p, "boss", 1); }
-            }
-            say("§a밭 도둑 대장을 물리쳤다!");
-            bossMob = null;
-        } else if (dead.getScoreboardTags().contains("mole") && dead.getKiller() != null) {
+        if (dead.getScoreboardTags().contains("mole") && dead.getKiller() != null) {
             e.getDrops().clear();
             reward(dead.getKiller(), 300);
             stat(dead.getKiller(), "mole", 1);
             say("§e" + dead.getKiller().getName() + "님이 황금 두더지를 잡았어요!");
         }
     }
+    // 예전에 소환된 밭 도둑 대장이 남아 있으면 불러올 때 제거
+    void removeOldBoss(Entity x) {
+        if (x instanceof Zombie && x.customName() != null
+                && net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                    .serialize(x.customName()).contains("밭 도둑 대장"))
+            x.remove();
+    }
+    @EventHandler public void oldBoss(org.bukkit.event.world.EntitiesLoadEvent e) { e.getEntities().forEach(this::removeOldBoss); }
     void mole(Location l) {
         Rabbit r = l.getWorld().spawn(l, Rabbit.class, x -> {
             x.customName(Component.text("§6황금 두더지"));
@@ -1082,8 +1017,6 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Title("angler", "§b강태공", "get", "fish", 50, "물고기 50마리"),
         new Title("ocean", "§3바다의 지배자", "get", "fish", 500, "물고기 500마리"),
         new Title("gold", "§6황금손", "get", "gold", 20, "황금 작물 20개"),
-        new Title("hunter", "§c현상금 사냥꾼", "get", "boss", 5, "밭 도둑 대장 5번 토벌"),
-        new Title("star", "§d별 수집가", "get", "meteor", 3, "별똥별 3번 차지"),
         new Title("mole", "§e두더지 잡이", "get", "mole", 5, "황금 두더지 5마리"),
         new Title("gambler", "§5뽑기 중독", "get", "gacha", 20, "뽑기 20번"),
         new Title("phoenix", "§7불사조", "get", "death", 30, "30번 부활"),
@@ -1091,7 +1024,6 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Title("king_money", "§6§l♛ 재벌", "top", "money", 200000, "소지금 서버 1등 (20만원 이상)"),
         new Title("king_farm", "§a§l♛ 농사의 신", "top", "harvest", 500, "수확 횟수 서버 1등 (500 이상)"),
         new Title("king_fish", "§b§l♛ 낚시왕", "top", "size", 200, "가장 큰 물고기 서버 1등 (200cm 이상)"),
-        new Title("king_boss", "§c§l♛ 토벌대장", "top", "boss", 10, "대장 토벌 서버 1등 (10번 이상)"),
         new Title("sprout", "§a새싹 농부", "get", "harvest", 10, "작물 10번 수확"),
         new Title("tycoon", "§2§l농업 재벌", "get", "harvest", 5000, "작물 5000번 수확"),
         new Title("planter", "§a씨앗 장인", "get", "plant", 500, "씨앗 500개 심기"),
@@ -1103,8 +1035,6 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         new Title("merchant", "§6거상", "get", "sold", 1000000, "누적 판매 1,000,000원"),
         new Title("miner", "§7광부", "get", "ore", 500, "광석 500개 채굴"),
         new Title("slayer", "§c몬스터 사냥꾼", "get", "kill", 500, "몬스터 500마리 처치"),
-        new Title("veteran", "§4토벌의 전설", "get", "boss", 30, "밭 도둑 대장 30번 토벌"),
-        new Title("meteor10", "§d§l별의 주인", "get", "meteor", 10, "별똥별 10번 차지"),
         new Title("mole30", "§e두더지의 천적", "get", "mole", 30, "황금 두더지 30마리"),
         new Title("gamble100", "§5§l도박왕", "get", "gacha", 100, "뽑기 100번"),
         new Title("mage", "§d마법 연구가", "get", "ench", 30, "인챈트 30번"),
@@ -1392,6 +1322,27 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         wipe(target);
     }
 
+    @EventHandler(priority = EventPriority.LOW) public void safeFight(EntityDamageByEntityEvent e) {
+        Entity from = e.getDamager() instanceof Projectile pr && pr.getShooter() instanceof Entity sh ? sh : e.getDamager();
+        boolean inside = safe(e.getEntity().getLocation().getBlock()) || safe(from.getLocation().getBlock());
+        if (!inside) return;
+        if (e.getEntity() instanceof Player) e.setCancelled(true); // 누구도 사람을 때릴 수 없음
+        else if (from instanceof Player p && !p.isOp() && !(e.getEntity() instanceof Monster)) e.setCancelled(true);
+    }
+    @EventHandler public void safeCombust(EntityCombustByEntityEvent e) {
+        if (e.getEntity() instanceof Player && safe(e.getEntity().getLocation().getBlock())) e.setCancelled(true);
+    }
+    @EventHandler public void noTntPrime(TNTPrimeEvent e) { e.setCancelled(true); }
+    @EventHandler public void noTntEntity(EntitySpawnEvent e) {
+        if (e.getEntity() instanceof TNTPrimed || e.getEntity() instanceof org.bukkit.entity.minecart.ExplosiveMinecart) e.setCancelled(true);
+    }
+    @EventHandler public void noTntPlace(BlockPlaceEvent e) {
+        if (e.getBlock().getType() == Material.TNT) {
+            e.setCancelled(true);
+            e.getPlayer().sendActionBar(Component.text("§cTNT는 사용할 수 없어요"));
+        }
+    }
+
     // ───────── 돈 · 상점 ─────────
     int money(Player p) { return p.getPersistentDataContainer().getOrDefault(key("money"), PersistentDataType.INTEGER, 0); }
     void money(Player p, int v) {
@@ -1616,10 +1567,6 @@ public class SunnyFarm extends JavaPlugin implements Listener {
                 .sorted(Comparator.comparingInt((String k) -> ranks.getInt(k + ".money")).reversed()).limit(10).toList();
             for (int i = 0; i < top.size(); i++)
                 p.sendMessage((i + 1) + "위 " + ranks.getString(top.get(i) + ".name") + " - " + ranks.getInt(top.get(i) + ".money") + "원");
-            return true;
-        }
-        if (cmd.getName().equals("event")) {
-            if (args.length > 0 && args[0].equals("boss")) boss(); else meteor();
             return true;
         }
         if (!p.isOp() && Set.of("shop", "upgrade", "gacha").contains(cmd.getName())) {
