@@ -668,7 +668,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         if (tag(it, "fish") != null)
             return it.getItemMeta().getPersistentDataContainer().getOrDefault(key("price"), PersistentDataType.INTEGER, 0) * it.getAmount();
         Crop c = crop(tag(it, "crop"));
-        if (c == null) return 0;
+        if (c == null) return it.hasItemMeta() ? 0 : ORES.getOrDefault(it.getType(), 0) * it.getAmount();
         int base = c.price * it.getAmount() * (tag(it, "gold") != null ? 3 : 1);
         return c == special() ? base * 3 / 2 : base;
     }
@@ -899,7 +899,8 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             switch (type) {
                 case "shop" -> openShop(p);
                 case "sell" -> openSellMenu(p);
-                case "crop", "fish" -> openSell(p, type);
+                case "crop", "fish", "ore" -> openSell(p, type);
+                case "food" -> openFood(p);
                 case "upgrade", "gacha" -> openWork(p, type);
                 default -> { }
             }
@@ -1400,8 +1401,34 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         getConfig().set("protect", areas);
         saveConfig();
     }
-    @EventHandler(priority = EventPriority.LOWEST) public void safeBreak(BlockBreakEvent e) { if (deny(e.getPlayer(), e.getBlock())) e.setCancelled(true); }
-    @EventHandler(priority = EventPriority.LOWEST) public void safePlace(BlockPlaceEvent e) { if (deny(e.getPlayer(), e.getBlock())) e.setCancelled(true); }
+    @EventHandler(priority = EventPriority.LOWEST) public void safeBreak(BlockBreakEvent e) {
+        if (shulker(e.getBlock()) && e.getPlayer().getUniqueId().toString().equals(boxOwner(e.getBlock()))) return;
+        if (deny(e.getPlayer(), e.getBlock())) e.setCancelled(true);
+    }
+    boolean shulker(Block b) { return org.bukkit.Tag.SHULKER_BOXES.isTagged(b.getType()); }
+    String boxOwner(Block b) {
+        return b.getState() instanceof org.bukkit.block.TileState t
+            ? t.getPersistentDataContainer().get(key("owner"), PersistentDataType.STRING) : null;
+    }
+    @EventHandler(ignoreCancelled = true, priority = EventPriority.MONITOR) public void boxPlaced(BlockPlaceEvent e) {
+        Block b = e.getBlock();
+        if (!shulker(b)) return;
+        String owner = e.getPlayer().getUniqueId().toString();
+        Bukkit.getScheduler().runTask(this, () -> { // 내용물이 다 들어간 다음에 주인 표시
+            if (!shulker(b) || !(b.getState() instanceof org.bukkit.block.TileState t)) return;
+            t.getPersistentDataContainer().set(key("owner"), PersistentDataType.STRING, owner);
+            t.update();
+        });
+    }
+    @EventHandler public void boxOpen(PlayerInteractEvent e) {
+        Block b = e.getClickedBlock();
+        if (e.getAction() != Action.RIGHT_CLICK_BLOCK || b == null || !shulker(b) || !safe(b)) return;
+        String owner = boxOwner(b);
+        if (owner == null || owner.equals(e.getPlayer().getUniqueId().toString()) || e.getPlayer().isOp()) return;
+        e.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+        e.getPlayer().sendActionBar(Component.text("§c다른 사람의 셜커 상자예요."));
+    }
+    @EventHandler(priority = EventPriority.LOWEST) public void safePlace(BlockPlaceEvent e) { if (!shulker(e.getBlock()) && deny(e.getPlayer(), e.getBlock())) e.setCancelled(true); }
     @EventHandler public void safeEmpty(PlayerBucketEmptyEvent e) { if (deny(e.getPlayer(), e.getBlock())) e.setCancelled(true); }
     @EventHandler public void safeFill(PlayerBucketFillEvent e) { if (deny(e.getPlayer(), e.getBlock())) e.setCancelled(true); }
     @EventHandler public void safeExplode(EntityExplodeEvent e) { e.blockList().removeIf(this::safe); }
@@ -1717,17 +1744,36 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         sellSlot(s, 9, new ItemStack(Material.JUKEBOX), 150);
         sellSlot(s, 10, can(), 300);
         sellSlot(s, 11, orb(), 800);
-        sellSlot(s, 12, scroll(), 500);
+        sellSlot(s, 12, scroll(), 250);
         sellSlot(s, 18, stone(), 3000);
         s.inv.setItem(49, wallet(p));
         p.openInventory(s.inv);
     }
-    boolean sellable(ItemStack it, String mode) { return tag(it, mode) != null && value(it) > 0; }
+    static final Map<Material, Integer> ORES = Map.of(Material.IRON_INGOT, 15, Material.GOLD_INGOT, 30,
+        Material.DIAMOND, 150, Material.EMERALD, 30);
+    void openFood(Player p) {
+        Shop s = new Shop();
+        s.inv = Bukkit.createInventory(s, 54, Component.text("음식 상점"));
+        sellSlot(s, 0, new ItemStack(Material.BREAD, 8), 80);
+        sellSlot(s, 1, new ItemStack(Material.BAKED_POTATO, 8), 80);
+        sellSlot(s, 2, new ItemStack(Material.COOKED_CHICKEN, 8), 120);
+        sellSlot(s, 3, new ItemStack(Material.COOKED_PORKCHOP, 8), 150);
+        sellSlot(s, 4, new ItemStack(Material.COOKED_BEEF, 8), 150);
+        sellSlot(s, 5, new ItemStack(Material.GOLDEN_CARROT, 8), 300);
+        sellSlot(s, 6, new ItemStack(Material.CAKE), 150);
+        sellSlot(s, 7, new ItemStack(Material.GOLDEN_APPLE), 500);
+        s.inv.setItem(49, wallet(p));
+        p.openInventory(s.inv);
+    }
+    boolean sellable(ItemStack it, String mode) {
+        if (mode.equals("ore")) return it != null && !it.hasItemMeta() && ORES.containsKey(it.getType());
+        return tag(it, mode) != null && value(it) > 0;
+    }
     boolean rare(ItemStack it) { return tag(it, "gold") != null || tag(it, "special") != null; }
     void openSell(Player p, String mode) {
         Shop s = new Shop();
         s.mode = mode;
-        s.inv = Bukkit.createInventory(s, 54, Component.text(mode.equals("crop") ? "작물 판매" : "물고기 판매"));
+        s.inv = Bukkit.createInventory(s, 54, Component.text(mode.equals("crop") ? "작물 판매" : mode.equals("ore") ? "광물 판매" : "물고기 판매"));
         fillSell(p, s);
         p.openInventory(s.inv);
     }
@@ -1766,6 +1812,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
         menu.inv.setItem(4, wallet(p));
         menu.inv.setItem(11, button(Material.WHEAT, "§a작물 판매"));
         menu.inv.setItem(15, button(Material.COD, "§b물고기 판매"));
+        menu.inv.setItem(13, button(Material.DIAMOND, "§e광물 판매", "철 · 금 · 다이아 · 에메랄드"));
         p.openInventory(menu.inv);
     }
     void mainClick(Player p, String mode, int slot) {
@@ -1773,6 +1820,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             if (mode.equals("sell")) {
                 if (slot == 11) openSell(p, "crop");
                 if (slot == 15) openSell(p, "fish");
+                if (slot == 13) openSell(p, "ore");
                 return;
             }
             switch (slot) {
@@ -1786,14 +1834,16 @@ public class SunnyFarm extends JavaPlugin implements Listener {
 
     // ───────── 상인 NPC · 상점 가판대 ─────────
     static final Map<String, String> NPCS = Map.of("shop", "§a§l잡화 상인", "sell", "§e§l수매 상인", "crop", "§a§l작물 상인", "fish", "§b§l생선 상인",
-        "upgrade", "§c§l대장장이", "gacha", "§d§l뽑기 상인");
+        "upgrade", "§c§l대장장이", "gacha", "§d§l뽑기 상인",
+        "ore", "§7§l광물 상인", "food", "§6§l음식 상인");
     void npc(Location at, String type) {
         at.getWorld().spawn(at, Villager.class, v -> {
             v.customName(Component.text(NPCS.get(type)));
             v.setCustomNameVisible(true);
             v.setProfession(type.equals("shop") ? Villager.Profession.FARMER : type.equals("sell") ? Villager.Profession.LIBRARIAN
                 : type.equals("crop") ? Villager.Profession.BUTCHER : type.equals("fish") ? Villager.Profession.FISHERMAN
-                : type.equals("upgrade") ? Villager.Profession.WEAPONSMITH : Villager.Profession.CLERIC);
+                : type.equals("upgrade") ? Villager.Profession.WEAPONSMITH : type.equals("ore") ? Villager.Profession.TOOLSMITH
+                : type.equals("food") ? Villager.Profession.SHEPHERD : Villager.Profession.CLERIC);
             v.setAI(false);
             v.setInvulnerable(true);
             v.setSilent(true);
@@ -1812,7 +1862,7 @@ public class SunnyFarm extends JavaPlugin implements Listener {
             Location at = p.getLocation().getBlock().getLocation().add(0.5, 0, 0.5);
             at.setYaw(p.getLocation().getYaw());
             npc(at, type);
-        } else p.sendMessage("§c사용법: /npc shop | crop | fish | upgrade | gacha | remove");
+        } else p.sendMessage("§c사용법: /npc shop | crop | fish | ore | food | upgrade | gacha | remove");
     }
     void stall(Player p) { // 서 있는 곳에, 바라보는 쪽이 손님 쪽인 7x3 가판대
         BlockFace front = p.getFacing();
